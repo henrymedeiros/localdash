@@ -1,0 +1,37 @@
+{
+  "name": "localdash",
+  "version": "0.1.0",
+  "description": "Point it at your projects folder: a local dashboard that detects, starts, stops and opens your dev apps. Zero dependencies.",
+  "type": "module",
+  "bin": {
+    "localdash": "cli.mjs"
+  },
+  "files": [
+    "cli.mjs",
+    "server.mjs",
+    "lib.mjs",
+    "proc.mjs",
+    "config.mjs",
+    "desktop.mjs",
+    "messages.mjs",
+    "index.html",
+    "start.vbs"
+  ],
+  "scripts": {
+    "start": "node cli.mjs",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "keywords": [
+    "dashboard",
+    "launcher",
+    "dev-server",
+    "process-manager",
+    "localhost",
+    "local-development"
+  ],
+  "author": "Henry Medeiros",
+  "license": "MIT"
+}

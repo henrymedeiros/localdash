@@ -206,7 +206,7 @@
     <h2 id="scanTitle" data-i18n="scanTitle"></h2>
     <p class="intro" data-i18n="scanIntro"></p>
     <div class="field">
-      <label for="scanDir"><span data-i18n="f_folder"></span></label>
+      <label for="scanDir"><span data-i18n="f_projectsFolder"></span></label>
       <div class="inline">
         <input type="text" id="scanDir" class="mono" autocomplete="off" data-i18n-placeholder="f_folderPh">
         <button type="button" id="scanPick" data-i18n="choose"></button>
@@ -588,7 +588,7 @@ let plan = [];
 
 function scanCount() {
   const n = plan.filter((p) => p.selected).length;
-  $('#scanAdd').textContent = n === 1 ? tr('scanAddOne') : tr('scanAdd', { count: n });
+  $('#scanAdd').textContent = n === 0 ? tr('scanAddNone') : n === 1 ? tr('scanAddOne') : tr('scanAdd', { count: n });
   $('#scanAdd').disabled = n === 0;
 }
 

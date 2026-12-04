@@ -151,9 +151,19 @@ function detect(cwd, usedPorts = apps.map((a) => a.port)) {
 
 const SKIP_DIRS = new Set(['node_modules', 'venv', '__pycache__']);
 
+/** readdir, but also for the root of a `subst` drive: Node fails on "P:\" there, while "P:" works. */
+function readDir(dir) {
+  try {
+    return readdirSync(dir, { withFileTypes: true });
+  } catch (e) {
+    if (/^[a-z]:[\\/]$/i.test(dir)) return readdirSync(dir.slice(0, 2), { withFileTypes: true });
+    throw e;
+  }
+}
+
 /** Project-looking subfolders of `dir` (not hidden, not dependency folders, not localdash itself). */
 function subfolders(dir) {
-  return readdirSync(dir, { withFileTypes: true })
+  return readDir(dir)
     .filter((d) => d.isDirectory() && !d.name.startsWith('.') && !SKIP_DIRS.has(d.name) && path.join(dir, d.name) !== ROOT)
     .map((d) => path.join(dir, d.name));
 }

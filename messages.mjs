@@ -77,6 +77,8 @@ const en = {
   scanUnknown: 'could not tell how to start it: add it by hand',
   scanAdd: 'Add {count} apps',
   scanAddOne: 'Add 1 app',
+  scanAddNone: 'Add apps',
+  f_projectsFolder: 'Projects folder',
   scanAdding: 'Adding…',
   scanErrors: 'Some apps were not added:',
   // server
@@ -174,6 +176,8 @@ const pt = {
   scanUnknown: 'não reconheci como ligar: adicione à mão',
   scanAdd: 'Adicionar {count} apps',
   scanAddOne: 'Adicionar 1 app',
+  scanAddNone: 'Adicionar apps',
+  f_projectsFolder: 'Pasta de projetos',
   scanAdding: 'Adicionando…',
   scanErrors: 'Alguns apps não foram adicionados:',
   folderNotFound: 'Pasta não encontrada.',

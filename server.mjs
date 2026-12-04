@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { validateApps, tailLines, detectApp, parseEnv, formatEnv, makeId, reorderApps, PYTHON_ENTRIES } from './lib.mjs';
 import { configDir, loadApps } from './config.mjs';
+import { t, pickLang } from './messages.mjs';
 import { spawnApp, pidsOnPort, killTree, openUrl } from './proc.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
@@ -30,7 +31,10 @@ const rt = (id) => {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const logFile = (id) => path.join(LOGS, `${id}.log`);
 
-class UserError extends Error {}
+class UserError extends Error {
+  /** @param {string} key a text in messages.mjs @param {Record<string, unknown>} [params] */
+  constructor(key, params = {}) { super(key); this.key = key; this.params = params; }
+}
 
 function saveApps(next) {
   const valid = validateApps(next);
@@ -50,12 +54,12 @@ function portOpen(port) {
   });
 }
 
-async function startApp(app) {
+async function startApp(app, lang = 'en') {
   const r = rt(app.id);
   if (r.starting || (r.proc && r.proc.exitCode === null) || (await portOpen(app.port))) return;
   const fd = openSync(logFile(app.id), 'w');
   if (!existsSync(app.cwd)) {
-    writeFileSync(fd, `Pasta não encontrada: ${app.cwd}\n`);
+    writeFileSync(fd, t(lang, 'logFolderNotFound', { path: app.cwd }) + '\n');
     closeSync(fd);
     r.exitCode = -1;
     return;
@@ -93,12 +97,12 @@ async function stopApp(app) {
   Object.assign(r, { starting: false, exitCode: null });
 }
 
-async function restartApp(app) {
+async function restartApp(app, lang) {
   await stopApp(app);
-  await startApp(app);
+  await startApp(app, lang);
 }
 
-/** Ligado, iniciando ou com falha: o que "Reiniciar tudo" deve tocar (apps desligados ficam desligados). */
+/** Running, starting or failed: what "Restart all" should touch (stopped apps stay stopped). */
 async function isActive(app) {
   const r = rt(app.id);
   return r.starting || r.exitCode !== null || (r.proc && r.proc.exitCode === null) || (await portOpen(app.port));
@@ -132,7 +136,7 @@ const DETECT_FILES = [
 ];
 
 function detect(cwd) {
-  if (!cwd || !existsSync(cwd) || !statSync(cwd).isDirectory()) throw new UserError('Pasta não encontrada.');
+  if (!cwd || !existsSync(cwd) || !statSync(cwd).isDirectory()) throw new UserError('folderNotFound');
   const files = {};
   for (const rel of DETECT_FILES) {
     const p = path.join(cwd, rel);
@@ -160,7 +164,7 @@ function folderSuggestions() {
  * One dialog at a time: a second click waits for the open one.
  */
 let picking = null;
-function pickFolder(start) {
+function pickFolder(start, title) {
   picking ??= runPicker(start).finally(() => { picking = null; });
   return picking;
 }
@@ -199,7 +203,7 @@ function runPicker(start) {
     $timer.add_Tick({ if ([Front]::Raise()) { $timer.Stop() } })
     $timer.Start()
     $d = New-Object System.Windows.Forms.FolderBrowserDialog
-    $d.Description = 'Escolha a pasta do app'
+    $d.Description = $env:TITLE
     $d.ShowNewFolderButton = $false
     if ($env:START -and (Test-Path $env:START)) { $d.SelectedPath = $env:START }
     if ($d.ShowDialog() -eq 'OK') { [Console]::Out.Write($d.SelectedPath) }`;
@@ -207,9 +211,9 @@ function runPicker(start) {
     execFile('powershell', ['-NoProfile', '-NonInteractive', '-STA', '-EncodedCommand', encodePs(ps)], {
       windowsHide: true,
       encoding: 'utf8',
-      env: { ...process.env, START: start || PROJECTS },
+      env: { ...process.env, START: start || PROJECTS, TITLE: title },
     }, (e, out, err) => {
-      if (e || err?.trim()) console.error('seletor de pasta:', e?.message ?? '', err);
+      if (e || err?.trim()) console.error('folder picker:', e?.message ?? '', err);
       resolve(out?.trim() || null);
     }),
   );
@@ -220,8 +224,7 @@ const encodePs = (script) => Buffer.from(script, 'utf16le').toString('base64');
 
 function saveApp(body) {
   const port = Number(body.port);
-  let env;
-  try { env = parseEnv(String(body.envText ?? '')); } catch (e) { throw new UserError(e.message); }
+  const env = parseEnv(String(body.envText ?? ''));
   const entry = {
     name: String(body.name ?? '').trim(),
     description: String(body.description ?? '').trim(),
@@ -232,17 +235,17 @@ function saveApp(body) {
     autostart: body.autostart !== false,
     env,
   };
-  if (!entry.name) throw new UserError('Dê um nome ao app.');
-  if (!entry.cwd || !existsSync(entry.cwd)) throw new UserError('Pasta não encontrada.');
-  if (!entry.command) throw new UserError('Informe o comando que liga o app.');
-  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new UserError('Porta inválida.');
-  if (port === PORT) throw new UserError(`A porta ${PORT} é a do próprio painel.`);
+  if (!entry.name) throw new UserError('nameRequired');
+  if (!entry.cwd || !existsSync(entry.cwd)) throw new UserError('folderNotFound');
+  if (!entry.command) throw new UserError('commandRequired');
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new UserError('portInvalid');
+  if (port === PORT) throw new UserError('portIsPanel', { port: PORT });
   const other = apps.find((a) => a.port === port && a.id !== body.id);
-  if (other) throw new UserError(`A porta ${port} já é do app "${other.name}".`);
+  if (other) throw new UserError('portTaken', { port, name: other.name });
 
   if (body.id) {
     const i = apps.findIndex((a) => a.id === body.id);
-    if (i < 0) throw new UserError('App não encontrado.');
+    if (i < 0) throw new UserError('appNotFound');
     const next = [...apps];
     next[i] = { id: body.id, ...entry };
     saveApps(next);
@@ -255,7 +258,7 @@ function saveApp(body) {
 
 async function removeApp(id) {
   const app = apps.find((a) => a.id === id);
-  if (!app) throw new UserError('App não encontrado.');
+  if (!app) throw new UserError('appNotFound');
   await stopApp(app);
   saveApps(apps.filter((a) => a.id !== id));
   runtime.delete(id);
@@ -278,13 +281,13 @@ function setBoot(enabled) {
     $l.TargetPath = "$env:WINDIR\\System32\\wscript.exe";
     $l.Arguments = '"' + $env:VBS + '" /silent';
     $l.WorkingDirectory = $env:DIR;
-    $l.Description = 'Liga os apps locais com o Windows';
+    $l.Description = 'localdash: start local apps at login';
     $l.Save()`;
   return new Promise((resolve, reject) =>
     execFile('powershell', ['-NoProfile', '-NonInteractive', '-EncodedCommand', encodePs(ps)], {
       windowsHide: true,
       env: { ...process.env, LNK: STARTUP_LNK, VBS: path.join(ROOT, 'start.vbs'), DIR: ROOT },
-    }, (e) => (e || !bootEnabled() ? reject(e ?? new Error('atalho não foi criado')) : resolve())),
+    }, (e) => (e || !bootEnabled() ? reject(e ?? new Error('shortcut was not created')) : resolve())),
   );
 }
 
@@ -301,10 +304,10 @@ function readJson(req) {
     req.setEncoding('utf8');
     req.on('data', (c) => {
       data += c;
-      if (data.length > 64_000) { reject(new UserError('Pedido grande demais.')); req.destroy(); }
+      if (data.length > 64_000) { reject(new UserError('tooLarge')); req.destroy(); }
     });
     req.on('end', () => {
-      try { resolve(data ? JSON.parse(data) : {}); } catch { reject(new UserError('JSON inválido.')); }
+      try { resolve(data ? JSON.parse(data) : {}); } catch { reject(new UserError('badJson')); }
     });
   });
 }
@@ -314,20 +317,22 @@ const server = http.createServer(async (req, res) => {
   if (req.headers.host !== `${HOST}:${PORT}` && req.headers.host !== `localhost:${PORT}`) return send(res, 403, { error: 'host' });
   const url = new URL(req.url, URL_SELF);
   const q = (k) => url.searchParams.get(k);
+  const lang = pickLang(/** @type {string} */ (req.headers['x-lang']), req.headers['accept-language']);
   try {
     if (req.method === 'GET') {
       switch (url.pathname) {
         case '/': return send(res, 200, readFileSync(path.join(ROOT, 'index.html'), 'utf8'), 'text/html; charset=utf-8');
+        case '/messages.mjs': return send(res, 200, readFileSync(path.join(ROOT, 'messages.mjs'), 'utf8'), 'text/javascript; charset=utf-8');
         case '/api/status': return send(res, 200, await status());
         case '/api/boot': return send(res, 200, { enabled: bootEnabled() });
         case '/api/folders': return send(res, 200, folderSuggestions());
         case '/api/detect': return send(res, 200, detect(q('cwd')));
         case '/api/log': {
           const app = apps.find((a) => a.id === q('id'));
-          if (!app) return send(res, 404, { error: 'App não encontrado.' });
+          if (!app) return send(res, 404, { error: t(lang, 'appNotFound') });
           const has = existsSync(logFile(app.id));
           const text = has ? tailLines(readFileSync(logFile(app.id), 'utf8'), 200) : '';
-          const empty = has ? '(o app ainda não escreveu nada no log)' : '(sem log: o app não foi iniciado por aqui)';
+          const empty = t(lang, has ? 'logEmpty' : 'logNone');
           return send(res, 200, text || empty, 'text/plain; charset=utf-8');
         }
       }
@@ -337,23 +342,21 @@ const server = http.createServer(async (req, res) => {
       if (req.headers['x-launcher'] !== '1') return send(res, 403, { error: 'header' });
       const id = q('id');
       const pick = id ? apps.filter((a) => a.id === id) : apps;
-      if (id && !pick.length) return send(res, 404, { error: 'App não encontrado.' });
+      if (id && !pick.length) return send(res, 404, { error: t(lang, 'appNotFound') });
       switch (url.pathname) {
-        case '/api/start': await Promise.all(pick.map(startApp)); return send(res, 200, { ok: true });
+        case '/api/start': await Promise.all(pick.map((a) => startApp(a, lang))); return send(res, 200, { ok: true });
         case '/api/stop': await Promise.all(pick.map(stopApp)); return send(res, 200, { ok: true });
         case '/api/restart': {
           const targets = id ? pick : (await Promise.all(apps.map(async (a) => ((await isActive(a)) ? a : null)))).filter(Boolean);
-          await Promise.all(targets.map(restartApp));
+          await Promise.all(targets.map((a) => restartApp(a, lang)));
           return send(res, 200, { ok: true, restarted: targets.map((a) => a.id) });
         }
         case '/api/boot': await setBoot(q('enabled') === '1'); return send(res, 200, { enabled: bootEnabled() });
-        case '/api/pick-folder': return send(res, 200, { path: await pickFolder(q('start')) });
+        case '/api/pick-folder': return send(res, 200, { path: await pickFolder(q('start'), t(lang, 'pickFolderTitle')) });
         case '/api/apps': return send(res, 200, saveApp(await readJson(req)));
         case '/api/apps/order': {
           const { ids } = await readJson(req);
-          let next;
-          try { next = reorderApps(apps, ids); } catch (e) { throw new UserError(e.message); }
-          saveApps(next);
+          saveApps(reorderApps(apps, ids));
           return send(res, 200, { ok: true });
         }
         case '/api/apps/remove': await removeApp(id); return send(res, 200, { ok: true });
@@ -361,7 +364,7 @@ const server = http.createServer(async (req, res) => {
     }
     send(res, 404, { error: 'not found' });
   } catch (e) {
-    if (e instanceof UserError) return send(res, 400, { error: e.message });
+    if (e?.key) return send(res, 400, { error: t(lang, e.key, e.params) });
     send(res, 500, { error: String(e?.message ?? e) });
   }
 });
@@ -375,8 +378,8 @@ server.once('error', (e) => {
 });
 
 server.listen(PORT, HOST, async () => {
-  console.log(`localdash em ${URL_SELF}
-configuração: ${CONFIG}`);
+  console.log(`localdash on ${URL_SELF}
+config: ${CONFIG}`);
   await Promise.all(apps.filter((a) => a.autostart).map(startApp));
   if (!process.env.NO_BROWSER) openUrl(URL_SELF);
 });

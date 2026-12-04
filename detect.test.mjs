@@ -79,7 +79,7 @@ test('nothing recognizable leaves command and port empty', () => {
 
 test('parseEnv / formatEnv round-trip KEY=VALUE lines', () => {
   assert.deepEqual(parseEnv('NO_OPEN=1\n\n # comentário\nA = b=c \n'), { NO_OPEN: '1', A: 'b=c' });
-  assert.throws(() => parseEnv('sem igual'), /linha 1/);
+  assert.throws(() => parseEnv('sem igual'), { key: 'envLine', params: { line: 1 } });
   assert.equal(formatEnv({ A: '1', B: '2' }), 'A=1\nB=2');
 });
 

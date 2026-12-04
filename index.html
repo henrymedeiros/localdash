@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="pt-BR">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Apps locais</title>
+<title>localdash</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect x='1' y='1' width='6' height='6' rx='1.5' fill='%2334d399'/><rect x='9' y='1' width='6' height='6' rx='1.5' fill='%23a1a1aa'/><rect x='1' y='9' width='6' height='6' rx='1.5' fill='%23a1a1aa'/><rect x='9' y='9' width='6' height='6' rx='1.5' fill='%23a1a1aa'/></svg>">
 <style>
   :root {
@@ -72,6 +72,11 @@
   body.sorting, body.sorting * { cursor: grabbing !important; user-select: none; }
   .empty { border: 1px dashed var(--line); border-radius: 12px; padding: 32px; text-align: center; color: var(--muted); }
 
+  .subbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: -14px 0 22px; flex-wrap: wrap; }
+  .subbar .boot { margin: 0; }
+  #lang { font: inherit; font-size: 13px; color: var(--muted); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px; }
+  #lang:hover { color: var(--text); }
+  #lang:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .boot { display: flex; align-items: center; gap: 10px; margin: -14px 0 22px; color: var(--muted); font-size: 13px; cursor: pointer; width: fit-content; }
   .boot input, .check input { position: absolute; opacity: 0; pointer-events: none; }
   .switch { width: 30px; height: 18px; border-radius: 9px; background: #3f3f46; position: relative; transition: background .15s; flex: none; }
@@ -118,78 +123,106 @@
 <main id="app">
   <header>
     <div>
-      <h1>Apps locais</h1>
-      <div class="summary" id="summary">Carregando…</div>
+      <h1>localdash</h1>
+      <div class="summary" id="summary" data-i18n="loading"></div>
     </div>
     <div class="actions">
-      <button id="add">+ Adicionar app</button>
-      <button id="startAll">Ligar tudo</button>
-      <button id="restartAll" title="Desliga e liga de novo os apps que estão ligados">Reiniciar tudo</button>
-      <button id="shutdown" class="danger">Derrubar tudo</button>
+      <button id="add" data-i18n="addApp"></button>
+      <button id="startAll" data-i18n="startAll"></button>
+      <button id="restartAll" data-i18n="restartAll" data-i18n-title="restartAllTitle"></button>
+      <button id="shutdown" class="danger" data-i18n="stopAll"></button>
     </div>
   </header>
-  <label class="boot" title="Liga o painel e os apps quando você entra no Windows, sem abrir o navegador">
+  <div class="subbar">
+  <label class="boot" data-i18n-title="bootTitle">
     <input type="checkbox" id="boot" role="switch">
     <span class="switch" aria-hidden="true"></span>
-    Ligar com o Windows
+    <span data-i18n="bootLabel"></span>
   </label>
+  <select id="lang" data-i18n-aria="language"></select>
+  </div>
   <ul id="list"></ul>
 </main>
 
 <dialog id="editor" aria-labelledby="edTitle">
   <form id="form" method="dialog" novalidate>
-    <h2 id="edTitle">Adicionar app</h2>
+    <h2 id="edTitle"></h2>
     <div class="field">
-      <label for="cwd"><span>Pasta do projeto</span></label>
+      <label for="cwd"><span data-i18n="f_folder"></span></label>
       <div class="inline">
-        <input type="text" id="cwd" name="cwd" list="folders" class="mono" placeholder="C:\Users\…\meu-projeto" autocomplete="off" required>
-        <button type="button" id="pick">Escolher…</button>
+        <input type="text" id="cwd" name="cwd" list="folders" class="mono" data-i18n-placeholder="f_folderPh" autocomplete="off" required>
+        <button type="button" id="pick" data-i18n="choose"></button>
       </div>
     </div>
     <datalist id="folders"></datalist>
     <p class="hint" id="detectHint"></p>
-    <label class="field"><span>Nome</span><input type="text" name="name" required></label>
-    <label class="field"><span>Descrição <small>(opcional)</small></span><input type="text" name="description"></label>
+    <label class="field"><span data-i18n="f_name"></span><input type="text" name="name" required></label>
+    <label class="field"><span><span data-i18n="f_description"></span> <small data-i18n="f_optional"></small></span><input type="text" name="description"></label>
     <div class="pair">
-      <label class="field"><span>Comando para ligar</span><input type="text" name="command" class="mono" placeholder="npm run dev" required></label>
-      <label class="field"><span>Porta</span><input type="number" name="port" min="1" max="65535" placeholder="5173" required></label>
+      <label class="field"><span data-i18n="f_command"></span><input type="text" name="command" class="mono" placeholder="npm run dev" required></label>
+      <label class="field"><span data-i18n="f_port"></span><input type="number" name="port" min="1" max="65535" placeholder="5173" required></label>
     </div>
     <details id="advanced">
-      <summary>Avançado</summary>
-      <label class="field"><span>Página que abre <small>(caminho depois da porta)</small></span><input type="text" name="path" class="mono" placeholder="/"></label>
+      <summary data-i18n="advanced"></summary>
+      <label class="field"><span><span data-i18n="f_path"></span> <small data-i18n="f_pathHint"></small></span><input type="text" name="path" class="mono" placeholder="/"></label>
       <label class="field">
-        <span>Variáveis de ambiente <small>(uma por linha, NOME=valor)</small></span>
+        <span><span data-i18n="f_env"></span> <small data-i18n="f_envHint"></small></span>
         <textarea name="envText" spellcheck="false" placeholder="NO_BROWSER=1"></textarea>
-        <small>Use para impedir que o app abra o navegador sozinho.</small>
+        <small data-i18n="f_envHelp"></small>
       </label>
     </details>
     <label class="check">
       <input type="checkbox" name="autostart" checked>
       <span class="switch" aria-hidden="true"></span>
-      Ligar junto com o painel
+      <span data-i18n="f_autostart"></span>
     </label>
     <p class="err" id="formErr" role="alert" hidden></p>
     <div class="foot">
-      <button type="button" class="danger" id="remove" hidden>Remover</button>
+      <button type="button" class="danger" id="remove" data-i18n="remove" hidden></button>
       <span class="spacer"></span>
-      <button type="button" id="cancel">Cancelar</button>
-      <button type="submit" class="primary" id="save">Adicionar e ligar</button>
+      <button type="button" id="cancel" data-i18n="cancel"></button>
+      <button type="submit" class="primary" id="save"></button>
     </div>
   </form>
 </dialog>
 
-<script>
+<script type="module">
+import { t, pickLang, LANGS } from '/messages.mjs';
+
 const $ = (s) => document.querySelector(s);
+const store = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
+let lang = pickLang(store.get('lang') ?? undefined, navigator.language);
+const tr = (key, params) => t(lang, key, params);
+
+/** Fills every data-i18n* element under `root`. */
+function translate(root = document) {
+  for (const el of root.querySelectorAll('[data-i18n]')) el.textContent = tr(el.dataset.i18n);
+  for (const el of root.querySelectorAll('[data-i18n-title]')) el.title = tr(el.dataset.i18nTitle);
+  for (const el of root.querySelectorAll('[data-i18n-placeholder]')) el.placeholder = tr(el.dataset.i18nPlaceholder);
+  for (const el of root.querySelectorAll('[data-i18n-aria]')) el.setAttribute('aria-label', tr(el.dataset.i18nAria));
+}
+
+const langSel = $('#lang');
+langSel.replaceChildren(...Object.entries(LANGS).map(([v, label]) => new Option(label, v, false, v === lang)));
+langSel.onchange = () => {
+  lang = langSel.value;
+  store.set('lang', lang);
+  document.documentElement.lang = lang === 'pt' ? 'pt-BR' : 'en';
+  translate();
+  render(last);
+};
+document.documentElement.lang = lang === 'pt' ? 'pt-BR' : 'en';
+translate();
+const get = (path) => fetch(path, { headers: { 'X-Lang': lang } });
 const busy = new Set();
 const openLogs = new Set();
-const LABEL = { on: 'ligado', off: 'desligado', starting: 'iniciando…', error: 'falhou ao iniciar' };
 
 const post = (path, body) => fetch(path, {
   method: 'POST',
-  headers: { 'X-Launcher': '1', ...(body ? { 'Content-Type': 'application/json' } : {}) },
+  headers: { 'X-Launcher': '1', 'X-Lang': lang, ...(body ? { 'Content-Type': 'application/json' } : {}) },
   body: body ? JSON.stringify(body) : undefined,
 });
-async function errorOf(r) { try { return (await r.json()).error; } catch { return 'Algo deu errado.'; } }
+async function errorOf(r) { try { return (await r.json()).error; } catch { return tr('somethingWrong'); } }
 
 async function act(key, path) {
   busy.add(key); render(last);
@@ -199,17 +232,17 @@ async function act(key, path) {
 let last = [];
 async function refresh() {
   try {
-    const fresh = await (await fetch('/api/status')).json();
+    const fresh = await (await get('/api/status')).json();
     if (drag) return; // don't fight the row being dragged
     last = fresh;
     render(last);
     for (const id of openLogs) loadLog(id);
-  } catch { $('#summary').textContent = 'Painel desligado. Use o atalho "Apps locais" para ligar.'; }
+  } catch { $('#summary').textContent = tr('panelOff'); }
 }
 
 function render(apps) {
   const on = apps.filter((a) => a.state === 'on').length;
-  $('#summary').textContent = apps.length ? `${on} de ${apps.length} ligado${apps.length === 1 ? '' : 's'}` : 'Nenhum app ainda';
+  $('#summary').textContent = apps.length ? tr(apps.length === 1 ? 'summaryOne' : 'summary', { on, total: apps.length }) : tr('noApps');
   $('#startAll').disabled = busy.size > 0 || apps.every((a) => a.state === 'on' || a.state === 'starting');
   $('#shutdown').disabled = busy.size > 0 || apps.every((a) => a.state === 'off' || a.state === 'error');
   $('#restartAll').disabled = busy.size > 0 || apps.every((a) => a.state === 'off');
@@ -218,7 +251,7 @@ function render(apps) {
   const ids = new Set(apps.map((a) => 'app-' + a.id));
   for (const li of [...list.children]) if (!ids.has(li.id)) li.remove();
   if (!apps.length) {
-    list.innerHTML = '<li class="empty">Nenhum app no painel. Clique em <b>+ Adicionar app</b> e escolha a pasta do projeto.</li>';
+    list.innerHTML = `<li class="empty">${tr('emptyListHtml')}</li>`;
     return;
   }
   for (const a of apps) {
@@ -228,7 +261,7 @@ function render(apps) {
       li.id = 'app-' + a.id;
       li.innerHTML = `
         <div class="row">
-          <button class="grip" data-act="grip" title="Arraste para mudar a ordem (ou use ↑ e ↓)">
+          <button class="grip" data-act="grip" data-i18n-title="grip">
             <svg width="10" height="16" viewBox="0 0 10 16" fill="currentColor" aria-hidden="true"><circle cx="2.5" cy="3" r="1.4"/><circle cx="7.5" cy="3" r="1.4"/><circle cx="2.5" cy="8" r="1.4"/><circle cx="7.5" cy="8" r="1.4"/><circle cx="2.5" cy="13" r="1.4"/><circle cx="7.5" cy="13" r="1.4"/></svg>
           </button>
           <span class="dot" aria-hidden="true"></span>
@@ -237,11 +270,11 @@ function render(apps) {
             <div class="meta"></div>
           </div>
           <div class="btns">
-            <button class="link" data-act="log">Log</button>
-            <button class="link" data-act="edit">Editar</button>
-            <button data-act="restart" title="Desliga e liga de novo">Reiniciar</button>
+            <button class="link" data-act="log" data-i18n="log"></button>
+            <button class="link" data-act="edit" data-i18n="edit"></button>
+            <button data-act="restart" data-i18n-title="restartTitle"></button>
             <button data-act="toggle"></button>
-            <a class="btn primary" data-act="open" target="_blank" rel="noopener">Abrir</a>
+            <a class="btn primary" data-act="open" target="_blank" rel="noopener" data-i18n="open"></a>
           </div>
         </div>
         <pre hidden></pre>`;
@@ -257,25 +290,26 @@ function render(apps) {
       };
       li.querySelector('[data-act=edit]').onclick = () => openEditor(last.find((x) => x.id === a.id));
       setupGrip(li);
+      translate(li);
       list.append(li);
     }
     li.classList.remove('on', 'off', 'starting', 'error');
     li.classList.add(a.state);
     const grip = li.querySelector('[data-act=grip]');
     grip.hidden = apps.length < 2;
-    grip.setAttribute('aria-label', `Mover ${a.name} (use ↑ e ↓)`);
+    grip.setAttribute('aria-label', tr('gripLabel', { name: a.name }));
     const name = li.querySelector('.name');
-    name.replaceChildren(a.name, Object.assign(document.createElement('span'), { className: 'state', textContent: LABEL[a.state] }));
-    li.querySelector('.meta').textContent = `${a.description ? a.description + ' · ' : ''}porta ${a.port}`;
+    name.replaceChildren(a.name, Object.assign(document.createElement('span'), { className: 'state', textContent: tr('state_' + a.state) }));
+    li.querySelector('.meta').textContent = `${a.description ? a.description + ' · ' : ''}${tr('metaPort', { port: a.port })}`;
     const toggle = li.querySelector('[data-act=toggle]');
     const running = a.state === 'on' || a.state === 'starting';
-    toggle.textContent = busy.has(a.id) ? (running ? 'Desligando…' : 'Ligando…') : running ? 'Desligar' : 'Ligar';
+    toggle.textContent = tr(busy.has(a.id) ? (running ? 'stopping' : 'starting') : running ? 'stop' : 'start');
     const restarting = busy.has('r:' + a.id) || busy.has('restart-all');
     toggle.disabled = busy.has(a.id) || restarting || allBusy;
     const restart = li.querySelector('[data-act=restart]');
-    // desligado ou com falha não tem o que reiniciar: "Ligar" já faz isso
+    // nothing to restart when stopped or failed: Start already does it
     restart.hidden = !running && !restarting;
-    restart.textContent = restarting ? 'Reiniciando…' : 'Reiniciar';
+    restart.textContent = tr(restarting ? 'restarting' : 'restart');
     restart.disabled = busy.has(a.id) || restarting || allBusy;
     const open = li.querySelector('[data-act=open]');
     open.href = a.url;
@@ -299,7 +333,7 @@ async function saveOrder() {
   if (ids.join() === last.map((a) => a.id).join()) return;
   last = ids.map((id) => last.find((a) => a.id === id));
   const r = await post('/api/apps/order', { ids }).catch(() => null);
-  if (!r?.ok) alert(r?.status === 404 ? 'O painel precisa ser reiniciado para salvar a ordem.' : r ? await errorOf(r) : 'Painel desligado.');
+  if (!r?.ok) alert(r?.status === 404 ? tr('orderNeedsRestart') : r ? await errorOf(r) : tr('panelOff'));
   refresh(); // on failure this puts the rows back in the saved order
 }
 
@@ -404,7 +438,7 @@ async function loadLog(id) {
   const pre = document.querySelector(`#app-${CSS.escape(id)} pre`);
   if (!pre) return;
   const atBottom = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 8;
-  pre.textContent = await (await fetch('/api/log?id=' + encodeURIComponent(id))).text();
+  pre.textContent = await (await get('/api/log?id=' + encodeURIComponent(id))).text();
   if (atBottom) pre.scrollTop = pre.scrollHeight;
 }
 
@@ -423,8 +457,8 @@ async function openEditor(app) {
   showErr('');
   $('#detectHint').textContent = '';
   $('#detectHint').className = 'hint';
-  $('#edTitle').textContent = app ? `Editar ${app.name}` : 'Adicionar app';
-  $('#save').textContent = app ? 'Salvar' : 'Adicionar e ligar';
+  $('#edTitle').textContent = app ? tr('editTitle', { name: app.name }) : tr('addTitle');
+  $('#save').textContent = tr(app ? 'save' : 'addAndStart');
   $('#remove').hidden = !app;
   $('#advanced').open = false;
   if (app) {
@@ -434,7 +468,7 @@ async function openEditor(app) {
     $('#advanced').open = !!(app.envText || app.path !== '/');
   }
   lastCwd = F('cwd').value;
-  const folders = await (await fetch('/api/folders')).json().catch(() => []);
+  const folders = await (await get('/api/folders')).json().catch(() => []);
   $('#folders').replaceChildren(...folders.map((f) => Object.assign(document.createElement('option'), { value: f })));
   dlg.showModal();
   (app ? F('name') : F('cwd')).focus();
@@ -446,8 +480,8 @@ async function detect() {
   lastCwd = cwd;
   const hint = $('#detectHint');
   hint.className = 'hint';
-  hint.textContent = 'Analisando a pasta…';
-  const r = await fetch('/api/detect?cwd=' + encodeURIComponent(cwd));
+  hint.textContent = tr('analyzing');
+  const r = await get('/api/detect?cwd=' + encodeURIComponent(cwd));
   if (!r.ok) { hint.textContent = await errorOf(r); return; }
   const d = await r.json();
   if (!editing || !F('name').value) F('name').value = d.name;
@@ -458,9 +492,9 @@ async function detect() {
     F('envText').value = Object.entries(d.env).map(([k, v]) => `${k}=${v}`).join('\n');
     if (d.path !== '/' || Object.keys(d.env).length) $('#advanced').open = true;
     hint.className = 'hint ok';
-    hint.textContent = `Detectado: ${d.command}${d.port ? ` na porta ${d.port}` : ' (porta não encontrada, preencha)'}. Confira antes de salvar.`;
+    hint.textContent = d.port ? tr('detected', { command: d.command, port: d.port }) : tr('detectedNoPort', { command: d.command });
   } else {
-    hint.textContent = 'Não reconheci como ligar este projeto. Preencha o comando e a porta.';
+    hint.textContent = tr('notDetected');
   }
 }
 
@@ -468,12 +502,12 @@ F('cwd').addEventListener('change', detect);
 F('cwd').addEventListener('blur', detect);
 $('#pick').onclick = async () => {
   $('#pick').disabled = true;
-  $('#pick').textContent = 'Abrindo…';
+  $('#pick').textContent = tr('opening');
   try {
     const r = await post('/api/pick-folder?start=' + encodeURIComponent(F('cwd').value.trim()));
     const { path } = await r.json();
     if (path) { F('cwd').value = path; detect(); }
-  } finally { $('#pick').disabled = false; $('#pick').textContent = 'Escolher…'; }
+  } finally { $('#pick').disabled = false; $('#pick').textContent = tr('choose'); }
 };
 $('#cancel').onclick = () => dlg.close();
 
@@ -498,7 +532,7 @@ form.onsubmit = async (e) => {
 };
 
 $('#remove').onclick = async () => {
-  if (!editing || !confirm(`Remover "${editing.name}" do painel? Ele será desligado. Os arquivos do projeto não são apagados.`)) return;
+  if (!editing || !confirm(tr('confirmRemove', { name: editing.name }))) return;
   $('#remove').disabled = true;
   try {
     const r = await post('/api/apps/remove?id=' + encodeURIComponent(editing.id));
@@ -513,18 +547,18 @@ $('#remove').onclick = async () => {
 $('#add').onclick = () => openEditor(null);
 $('#startAll').onclick = () => act('all', '/api/start');
 $('#restartAll').onclick = async () => {
-  if (!confirm('Reiniciar todos os apps que estão ligados?')) return;
-  $('#restartAll').textContent = 'Reiniciando…';
-  try { await act('restart-all', '/api/restart'); } finally { $('#restartAll').textContent = 'Reiniciar tudo'; }
+  if (!confirm(tr('confirmRestartAll'))) return;
+  $('#restartAll').textContent = tr('restarting');
+  try { await act('restart-all', '/api/restart'); } finally { $('#restartAll').textContent = tr('restartAll'); }
 };
 $('#shutdown').onclick = async () => {
-  if (!confirm('Desligar todos os apps?')) return;
-  $('#shutdown').textContent = 'Derrubando…';
-  try { await act('*', '/api/stop'); } finally { $('#shutdown').textContent = 'Derrubar tudo'; }
+  if (!confirm(tr('confirmStopAll'))) return;
+  $('#shutdown').textContent = tr('stoppingAll');
+  try { await act('*', '/api/stop'); } finally { $('#shutdown').textContent = tr('stopAll'); }
 };
 
 const boot = $('#boot');
-fetch('/api/boot').then((r) => r.json()).then((b) => { boot.checked = b.enabled; });
+get('/api/boot').then((r) => r.json()).then((b) => { boot.checked = b.enabled; });
 boot.onchange = async () => {
   const want = boot.checked;
   boot.disabled = true;
@@ -534,7 +568,7 @@ boot.onchange = async () => {
     boot.checked = (await r.json()).enabled;
   } catch {
     boot.checked = !want;
-    alert('Não deu para mudar a inicialização com o Windows.');
+    alert(tr('bootError'));
   } finally { boot.disabled = false; }
 };
 

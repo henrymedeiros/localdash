@@ -7,8 +7,8 @@ test('validateApps accepts a good list and rejects bad entries', () => {
   assert.equal(validateApps(ok)[0].env.constructor, Object);
   assert.throws(() => validateApps([{ ...ok[0], port: 'x' }]), /port/);
   assert.throws(() => validateApps([{ ...ok[0], id: 'bad id' }]), /id/);
-  assert.throws(() => validateApps([ok[0], ok[0]]), /duplicad/);
-  assert.throws(() => validateApps({}), /lista/);
+  assert.throws(() => validateApps([ok[0], ok[0]]), /duplicate/);
+  assert.throws(() => validateApps({}), /list/);
 });
 
 test('tailLines keeps the last n lines', () => {
@@ -20,8 +20,9 @@ test('reorderApps follows the given ids and rejects anything but a full permutat
   const { reorderApps } = await import('./lib.mjs');
   const apps = ['a', 'b', 'c'].map((id) => ({ id }));
   assert.deepEqual(reorderApps(apps, ['c', 'a', 'b']).map((a) => a.id), ['c', 'a', 'b']);
-  assert.throws(() => reorderApps(apps, ['a', 'b']), /ordem/);
-  assert.throws(() => reorderApps(apps, ['a', 'b', 'x']), /ordem/);
-  assert.throws(() => reorderApps(apps, ['a', 'a', 'b']), /ordem/);
-  assert.throws(() => reorderApps(apps, 'abc'), /ordem/);
+  const mismatch = { key: 'orderMismatch' };
+  assert.throws(() => reorderApps(apps, ['a', 'b']), mismatch);
+  assert.throws(() => reorderApps(apps, ['a', 'b', 'x']), mismatch);
+  assert.throws(() => reorderApps(apps, ['a', 'a', 'b']), mismatch);
+  assert.throws(() => reorderApps(apps, 'abc'), mismatch);
 });

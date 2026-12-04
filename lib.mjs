@@ -1,14 +1,17 @@
+/** An error meant for the user: `key` is a text in messages.mjs, translated when it is sent. */
+export const userError = (key, params = {}) => Object.assign(new Error(key), { key, params });
+
 export function validateApps(apps) {
-  if (!Array.isArray(apps)) throw new Error('apps.json deve ser uma lista');
+  if (!Array.isArray(apps)) throw new Error('apps.json must be a list');
   const seen = new Set();
   return apps.map((a, i) => {
     const where = `apps.json[${i}]`;
-    if (typeof a.id !== 'string' || !/^[\w-]+$/.test(a.id)) throw new Error(`${where}: id inválido`);
-    if (seen.has(a.id)) throw new Error(`${where}: id duplicado "${a.id}"`);
+    if (typeof a.id !== 'string' || !/^[\w-]+$/.test(a.id)) throw new Error(`${where}: invalid id`);
+    if (seen.has(a.id)) throw new Error(`${where}: duplicate id "${a.id}"`);
     seen.add(a.id);
     for (const k of ['name', 'cwd', 'command'])
-      if (typeof a[k] !== 'string' || !a[k]) throw new Error(`${where}: ${k} obrigatório`);
-    if (!Number.isInteger(a.port) || a.port < 1 || a.port > 65535) throw new Error(`${where}: port inválida`);
+      if (typeof a[k] !== 'string' || !a[k]) throw new Error(`${where}: ${k} is required`);
+    if (!Number.isInteger(a.port) || a.port < 1 || a.port > 65535) throw new Error(`${where}: invalid port`);
     return {
       description: '',
       path: '/',
@@ -87,7 +90,7 @@ export function parseEnv(text) {
     const line = raw.trim();
     if (!line || line.startsWith('#')) return;
     const eq = line.indexOf('=');
-    if (eq < 1) throw new Error(`Variáveis, linha ${i + 1}: use NOME=valor`);
+    if (eq < 1) throw userError('envLine', { line: i + 1 });
     env[line.slice(0, eq).trim()] = line.slice(eq + 1).trim();
   });
   return env;
@@ -112,6 +115,6 @@ export function tailLines(text, n) {
 export function reorderApps(apps, ids) {
   const byId = new Map(apps.map((a) => [a.id, a]));
   if (!Array.isArray(ids) || ids.length !== apps.length || new Set(ids).size !== ids.length || !ids.every((id) => byId.has(id)))
-    throw new Error('A ordem enviada não bate com a lista de apps. Recarregue a página.');
+    throw userError('orderMismatch');
   return ids.map((id) => byId.get(id));
 }

@@ -5,18 +5,21 @@ import { readFileSync, writeFileSync, renameSync, openSync, closeSync, mkdirSync
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { validateApps, tailLines, detectApp, parseEnv, formatEnv, makeId, reorderApps, PYTHON_ENTRIES } from './lib.mjs';
+import { configDir, loadApps } from './config.mjs';
 import { spawnApp, pidsOnPort, killTree, openUrl } from './proc.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PROJECTS = path.dirname(ROOT); // the folder the launcher lives in, used for suggestions
-const PORT = Number(process.env.LAUNCHER_PORT ?? 4300);
+const PORT = Number(process.env.LOCALDASH_PORT ?? 4300);
 const HOST = '127.0.0.1';
 const URL_SELF = `http://${HOST}:${PORT}/`;
-const LOGS = path.join(ROOT, 'logs');
+const CONFIG = configDir();
+const LOGS = path.join(CONFIG, 'logs');
 mkdirSync(LOGS, { recursive: true });
 
-const APPS_FILE = process.env.LAUNCHER_APPS ?? path.join(ROOT, 'apps.json');
-let apps = validateApps(JSON.parse(readFileSync(APPS_FILE, 'utf8')));
+const APPS_FILE = path.join(CONFIG, 'apps.json');
+// the Windows-only version kept apps.json next to the code
+let apps = loadApps(APPS_FILE, path.join(ROOT, 'apps.json'));
 /** id -> { proc, exitCode, starting } */
 const runtime = new Map();
 const rt = (id) => {
@@ -372,7 +375,8 @@ server.once('error', (e) => {
 });
 
 server.listen(PORT, HOST, async () => {
-  console.log(`Launcher em ${URL_SELF}`);
+  console.log(`localdash em ${URL_SELF}
+configuração: ${CONFIG}`);
   await Promise.all(apps.filter((a) => a.autostart).map(startApp));
   if (!process.env.NO_BROWSER) openUrl(URL_SELF);
 });

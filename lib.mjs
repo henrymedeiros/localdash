@@ -1,16 +1,3 @@
-/** PIDs listening on TCP `port`, parsed from `netstat -ano` (any Windows language). */
-export function listeningPids(netstat, port) {
-  const pids = new Set();
-  for (const line of netstat.split(/\r?\n/)) {
-    const m = line.trim().match(/^TCP\s+(\S+):(\d+)\s+(\S+)\s+\S+\s+(\d+)$/);
-    if (!m) continue;
-    const [, , localPort, remote, pid] = m;
-    // a listener has no remote end: 0.0.0.0:0 or [::]:0
-    if (Number(localPort) === port && /:0$/.test(remote) && Number(pid) > 0) pids.add(Number(pid));
-  }
-  return pids;
-}
-
 export function validateApps(apps) {
   if (!Array.isArray(apps)) throw new Error('apps.json deve ser uma lista');
   const seen = new Set();

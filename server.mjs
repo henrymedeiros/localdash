@@ -1,10 +1,11 @@
 import http from 'node:http';
 import net from 'node:net';
-import { spawn, exec, execFile } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { readFileSync, writeFileSync, renameSync, openSync, closeSync, mkdirSync, existsSync, rmSync, readdirSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { listeningPids, validateApps, tailLines, detectApp, parseEnv, formatEnv, makeId, reorderApps, PYTHON_ENTRIES } from './lib.mjs';
+import { validateApps, tailLines, detectApp, parseEnv, formatEnv, makeId, reorderApps, PYTHON_ENTRIES } from './lib.mjs';
+import { spawnApp, pidsOnPort, killTree, openUrl } from './proc.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PROJECTS = path.dirname(ROOT); // the folder the launcher lives in, used for suggestions
@@ -24,7 +25,6 @@ const rt = (id) => {
 };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const openBrowser = (url) => exec(`start "" "${url}"`);
 const logFile = (id) => path.join(LOGS, `${id}.log`);
 
 class UserError extends Error {}
@@ -47,18 +47,6 @@ function portOpen(port) {
   });
 }
 
-function netstat() {
-  return new Promise((resolve) =>
-    execFile('netstat', ['-ano', '-p', 'TCP'], { windowsHide: true }, (_e, out) => resolve(out ?? '')),
-  );
-}
-
-function killTree(pid) {
-  return new Promise((resolve) =>
-    execFile('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true }, () => resolve()),
-  );
-}
-
 async function startApp(app) {
   const r = rt(app.id);
   if (r.starting || (r.proc && r.proc.exitCode === null) || (await portOpen(app.port))) return;
@@ -69,12 +57,11 @@ async function startApp(app) {
     r.exitCode = -1;
     return;
   }
-  const proc = spawn(app.command, {
+  const proc = spawnApp({
+    command: app.command,
     cwd: app.cwd,
     // Python block-buffers stdout when it goes to a file, so prints would never show in the log
     env: { ...process.env, PYTHONUNBUFFERED: '1', ...app.env },
-    shell: true,
-    windowsHide: true,
     stdio: ['ignore', fd, fd],
   });
   closeSync(fd);
@@ -98,7 +85,7 @@ async function stopApp(app) {
   r.proc = null;
   if (proc && proc.exitCode === null) await killTree(proc.pid);
   // also whatever is listening on the port (e.g. started outside the launcher)
-  for (const pid of listeningPids(await netstat(), app.port)) await killTree(pid);
+  for (const pid of await pidsOnPort(app.port)) await killTree(pid);
   for (let i = 0; i < 20 && (await portOpen(app.port)); i++) await sleep(250);
   Object.assign(r, { starting: false, exitCode: null });
 }
@@ -379,7 +366,7 @@ const server = http.createServer(async (req, res) => {
 server.once('error', (e) => {
   // already running: just show it
   if (e.code === 'EADDRINUSE') {
-    if (!process.env.NO_BROWSER) openBrowser(URL_SELF);
+    if (!process.env.NO_BROWSER) openUrl(URL_SELF);
     setTimeout(() => process.exit(0), 500);
   } else throw e;
 });
@@ -387,5 +374,5 @@ server.once('error', (e) => {
 server.listen(PORT, HOST, async () => {
   console.log(`Launcher em ${URL_SELF}`);
   await Promise.all(apps.filter((a) => a.autostart).map(startApp));
-  if (!process.env.NO_BROWSER) openBrowser(URL_SELF);
+  if (!process.env.NO_BROWSER) openUrl(URL_SELF);
 });

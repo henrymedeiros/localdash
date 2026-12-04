@@ -1,0 +1,4 @@
+logs/
+apps.json
+apps.json.tmp
+node_modules/

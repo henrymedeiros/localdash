@@ -1,0 +1,90 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { detectApp, parseEnv, formatEnv, makeId } from './lib.mjs';
+
+test('detects a node app with a start script, its port and the no-browser flag (claude-board)', () => {
+  const d = detectApp({
+    folder: 'claude-board',
+    files: {
+      'package.json': JSON.stringify({ name: 'claude-board', scripts: { dev: 'vite', start: 'vite build && tsx server/index.ts' } }),
+      'README.md': 'starts the server at http://127.0.0.1:4321 and opens it',
+      // the dev-only vite port must not win over the real server port (vite.config is read first)
+      'vite.config.ts': 'server: { port: 5173, proxy: { "/api": "http://127.0.0.1:4321" } }',
+      'server/index.ts': "if (existsSync(webDir) && !process.env.NO_OPEN) {",
+      'server/config.ts': 'port: Number(env.PORT ?? 4321),',
+    },
+  });
+  assert.equal(d.name, 'Claude Board');
+  assert.equal(d.command, 'npm start');
+  assert.equal(d.port, 4321);
+  assert.deepEqual(d.env, { NO_OPEN: '1' });
+});
+
+test('detects a python server (yt-downloader)', () => {
+  const d = detectApp({
+    folder: 'yt-downloader',
+    files: {
+      'server.py': 'PORT = int(os.environ.get("PORT", 8756))\nif os.environ.get("NO_BROWSER") != "1":',
+      'README.md': 'The browser opens at <http://127.0.0.1:8756>.',
+    },
+  });
+  assert.equal(d.command, 'python server.py');
+  assert.equal(d.port, 8756);
+  assert.deepEqual(d.env, { NO_BROWSER: '1' });
+});
+
+test('vite dev app without an explicit port falls back to 5173 and npm run dev', () => {
+  const d = detectApp({
+    folder: 'portfolio-v2',
+    files: { 'package.json': JSON.stringify({ scripts: { dev: 'vite', build: 'vite build' }, devDependencies: { vite: '^8' } }) },
+  });
+  assert.equal(d.command, 'npm run dev');
+  assert.equal(d.port, 5173);
+});
+
+test('next.js: "start" is the production server, so use dev on port 3000', () => {
+  const d = detectApp({
+    folder: 'portfolio-v2',
+    files: { 'package.json': JSON.stringify({ scripts: { dev: 'next dev', build: 'next build', start: 'next start' }, dependencies: { next: '15' } }) },
+  });
+  assert.equal(d.command, 'npm run dev');
+  assert.equal(d.port, 3000);
+});
+
+test('vite dev app with a configured port uses it', () => {
+  const d = detectApp({
+    folder: 'v',
+    files: {
+      'package.json': JSON.stringify({ scripts: { dev: 'vite' }, devDependencies: { vite: '^8' } }),
+      'vite.config.ts': 'export default defineConfig({ server: { port: 5199 } })',
+    },
+  });
+  assert.equal(d.port, 5199);
+});
+
+test('plain HTML folder is served statically on a free port, opening its page', () => {
+  const d = detectApp({ folder: 'fnv-ultimate-planner', files: {}, htmlFiles: ['planner.html'], usedPorts: [8800] });
+  assert.equal(d.port, 8801);
+  assert.equal(d.command, 'python -m http.server 8801 --bind 127.0.0.1');
+  assert.equal(d.path, '/planner.html');
+  const withIndex = detectApp({ folder: 'x', files: {}, htmlFiles: ['about.html', 'index.html'] });
+  assert.equal(withIndex.path, '/');
+});
+
+test('nothing recognizable leaves command and port empty', () => {
+  const d = detectApp({ folder: 'misc', files: {} });
+  assert.equal(d.command, '');
+  assert.equal(d.port, null);
+});
+
+test('parseEnv / formatEnv round-trip KEY=VALUE lines', () => {
+  assert.deepEqual(parseEnv('NO_OPEN=1\n\n # comentário\nA = b=c \n'), { NO_OPEN: '1', A: 'b=c' });
+  assert.throws(() => parseEnv('sem igual'), /linha 1/);
+  assert.equal(formatEnv({ A: '1', B: '2' }), 'A=1\nB=2');
+});
+
+test('makeId slugifies and avoids taken ids', () => {
+  assert.equal(makeId('Meu App Ótimo!', []), 'meu-app-otimo');
+  assert.equal(makeId('YT Downloader', ['yt-downloader']), 'yt-downloader-2');
+  assert.equal(makeId('***', []), 'app');
+});

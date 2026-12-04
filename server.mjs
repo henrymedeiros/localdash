@@ -1,12 +1,12 @@
 import http from 'node:http';
 import net from 'node:net';
-import { execFile } from 'node:child_process';
 import { readFileSync, writeFileSync, renameSync, openSync, closeSync, mkdirSync, existsSync, rmSync, readdirSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { validateApps, tailLines, detectApp, planScan, parseEnv, formatEnv, makeId, reorderApps, PYTHON_ENTRIES } from './lib.mjs';
 import { configDir, loadApps, loadSettings, saveSettings } from './config.mjs';
 import { t, pickLang } from './messages.mjs';
+import { bootEnabled, setBoot, pickFolder, pickerKind } from './desktop.mjs';
 import { spawnApp, pidsOnPort, killTree, openUrl } from './proc.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
@@ -186,70 +186,6 @@ function folderSuggestions() {
   }
 }
 
-/**
- * Native Windows folder dialog; resolves to the chosen path or null.
- * The launcher runs in the background, and Windows won't let a background process put a window in front of the
- * browser: so the dialog is owned by an invisible always-on-top form, and an Alt tap lifts the foreground lock.
- * One dialog at a time: a second click waits for the open one.
- */
-let picking = null;
-function pickFolder(start, title) {
-  picking ??= runPicker(start).finally(() => { picking = null; });
-  return picking;
-}
-
-function runPicker(start) {
-  const ps = `$ProgressPreference = 'SilentlyContinue'
-    [Console]::OutputEncoding = [Text.Encoding]::UTF8
-    Add-Type -AssemblyName System.Windows.Forms
-    Add-Type -TypeDefinition '
-      using System; using System.Text; using System.Runtime.InteropServices;
-      public static class Front {
-        delegate bool EnumProc(IntPtr h, IntPtr l);
-        [DllImport("user32.dll")] static extern bool EnumThreadWindows(uint t, EnumProc cb, IntPtr l);
-        [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
-        [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
-        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
-        [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint f);
-        [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
-        [DllImport("user32.dll")] static extern void keybd_event(byte k, byte s, uint f, UIntPtr e);
-        // puts this thread''s dialog (class #32770) always on top and focused; true once done
-        public static bool Raise() {
-          IntPtr found = IntPtr.Zero;
-          EnumThreadWindows(GetCurrentThreadId(), (h, l) => {
-            var c = new StringBuilder(64); GetClassName(h, c, 64);
-            if (c.ToString() == "#32770" && IsWindowVisible(h)) { found = h; return false; }
-            return true;
-          }, IntPtr.Zero);
-          if (found == IntPtr.Zero) return false;
-          SetWindowPos(found, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0040);
-          keybd_event(0x12, 0, 0, UIntPtr.Zero); keybd_event(0x12, 0, 2, UIntPtr.Zero);
-          SetForegroundWindow(found);
-          return true;
-        }
-      }'
-    $timer = New-Object System.Windows.Forms.Timer -Property @{ Interval = 50 }
-    $timer.add_Tick({ if ([Front]::Raise()) { $timer.Stop() } })
-    $timer.Start()
-    $d = New-Object System.Windows.Forms.FolderBrowserDialog
-    $d.Description = $env:TITLE
-    $d.ShowNewFolderButton = $false
-    if ($env:START -and (Test-Path $env:START)) { $d.SelectedPath = $env:START }
-    if ($d.ShowDialog() -eq 'OK') { [Console]::Out.Write($d.SelectedPath) }`;
-  return new Promise((resolve) =>
-    execFile('powershell', ['-NoProfile', '-NonInteractive', '-STA', '-EncodedCommand', encodePs(ps)], {
-      windowsHide: true,
-      encoding: 'utf8',
-      env: { ...process.env, START: start || settings.projectsDir || '', TITLE: title },
-    }, (e, out, err) => {
-      if (e || err?.trim()) console.error('folder picker:', e?.message ?? '', err);
-      resolve(out?.trim() || null);
-    }),
-  );
-}
-
-// -EncodedCommand: the script survives Windows command-line quoting untouched
-const encodePs = (script) => Buffer.from(script, 'utf16le').toString('base64');
 
 function saveApp(body) {
   const port = Number(body.port);
@@ -294,32 +230,6 @@ async function removeApp(id) {
   rmSync(logFile(id), { force: true });
 }
 
-/* ---------- start with Windows ---------- */
-
-// a shortcut in the user's Startup folder that runs start.vbs /silent
-const STARTUP_LNK = path.join(process.env.APPDATA ?? '', 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup', 'Apps locais.lnk');
-const bootEnabled = () => existsSync(STARTUP_LNK);
-
-function setBoot(enabled) {
-  if (!enabled) {
-    rmSync(STARTUP_LNK, { force: true });
-    return Promise.resolve();
-  }
-  // paths go in env vars, never spliced into the script
-  const ps = `$l = (New-Object -ComObject WScript.Shell).CreateShortcut($env:LNK);
-    $l.TargetPath = "$env:WINDIR\\System32\\wscript.exe";
-    $l.Arguments = '"' + $env:VBS + '" /silent';
-    $l.WorkingDirectory = $env:DIR;
-    $l.Description = 'localdash: start local apps at login';
-    $l.Save()`;
-  return new Promise((resolve, reject) =>
-    execFile('powershell', ['-NoProfile', '-NonInteractive', '-EncodedCommand', encodePs(ps)], {
-      windowsHide: true,
-      env: { ...process.env, LNK: STARTUP_LNK, VBS: path.join(ROOT, 'start.vbs'), DIR: ROOT },
-    }, (e) => (e || !bootEnabled() ? reject(e ?? new Error('shortcut was not created')) : resolve())),
-  );
-}
-
 /* ---------- http ---------- */
 
 function send(res, code, body, type = 'application/json; charset=utf-8') {
@@ -355,7 +265,7 @@ const server = http.createServer(async (req, res) => {
         case '/api/status': return send(res, 200, await status());
         case '/api/boot': return send(res, 200, { enabled: bootEnabled() });
         case '/api/folders': return send(res, 200, folderSuggestions());
-        case '/api/settings': return send(res, 200, { projectsDir: settings.projectsDir ?? '' });
+        case '/api/settings': return send(res, 200, { projectsDir: settings.projectsDir ?? '', canPick: Boolean(await pickerKind()) });
         case '/api/scan': return send(res, 200, scan(q('dir')));
         case '/api/detect': return send(res, 200, detect(q('cwd')));
         case '/api/log': {
@@ -382,8 +292,10 @@ const server = http.createServer(async (req, res) => {
           await Promise.all(targets.map((a) => restartApp(a, lang)));
           return send(res, 200, { ok: true, restarted: targets.map((a) => a.id) });
         }
-        case '/api/boot': await setBoot(q('enabled') === '1'); return send(res, 200, { enabled: bootEnabled() });
-        case '/api/pick-folder': return send(res, 200, { path: await pickFolder(q('start'), t(lang, 'pickFolderTitle')) });
+        case '/api/boot':
+          await setBoot(q('enabled') === '1', { script: path.join(ROOT, 'server.mjs'), vbs: path.join(ROOT, 'start.vbs') });
+          return send(res, 200, { enabled: bootEnabled() });
+        case '/api/pick-folder': return send(res, 200, { path: await pickFolder(q('start') || settings.projectsDir || '', t(lang, 'pickFolderTitle')) });
         case '/api/apps': return send(res, 200, saveApp(await readJson(req)));
         case '/api/apps/order': {
           const { ids } = await readJson(req);

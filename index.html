@@ -690,6 +690,9 @@ $('#shutdown').onclick = async () => {
   try { await act('*', '/api/stop'); } finally { $('#shutdown').textContent = tr('stopAll'); }
 };
 
+// no native folder dialog (Linux without zenity/kdialog): type the path instead
+get('/api/settings').then((r) => r.json()).then((st) => { if (!st.canPick) $('#pick').hidden = $('#scanPick').hidden = true; }).catch(() => {});
+
 const boot = $('#boot');
 get('/api/boot').then((r) => r.json()).then((b) => { boot.checked = b.enabled; });
 boot.onchange = async () => {

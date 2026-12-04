@@ -88,3 +88,51 @@ test('makeId slugifies and avoids taken ids', () => {
   assert.equal(makeId('YT Downloader', ['yt-downloader']), 'yt-downloader-2');
   assert.equal(makeId('***', []), 'app');
 });
+
+/* ---------- v1 additions ---------- */
+const pkg = (scripts, deps = {}) => ({ 'package.json': JSON.stringify({ scripts, dependencies: deps }) });
+
+test('the lockfile picks the package manager', () => {
+  const files = pkg({ dev: 'vite' });
+  assert.equal(detectApp({ folder: 'a', files, entries: ['pnpm-lock.yaml'] }).command, 'pnpm dev');
+  assert.equal(detectApp({ folder: 'a', files, entries: ['yarn.lock'] }).command, 'yarn dev');
+  assert.equal(detectApp({ folder: 'a', files, entries: ['bun.lock'] }).command, 'bun run dev');
+  assert.equal(detectApp({ folder: 'a', files: pkg({ start: 'node server.js' }), entries: ['bun.lockb'] }).command, 'bun start');
+  assert.equal(detectApp({ folder: 'a', files, entries: ['package-lock.json'] }).command, 'npm run dev');
+});
+
+test('a --port / -p flag in the script wins over framework defaults', () => {
+  assert.equal(detectApp({ folder: 'a', files: pkg({ dev: 'next dev -p 4000' }, { next: '15' }) }).port, 4000);
+  assert.equal(detectApp({ folder: 'a', files: pkg({ dev: 'vite --port=5300' }) }).port, 5300);
+  assert.equal(detectApp({ folder: 'a', files: pkg({ dev: 'astro dev --port 4400' }) }).port, 4400);
+});
+
+test('framework default ports: astro 4321, nuxt 3000, sveltekit (vite dev) 5173', () => {
+  assert.equal(detectApp({ folder: 'a', files: pkg({ dev: 'astro dev' }, { astro: '5' }) }).port, 4321);
+  assert.equal(detectApp({ folder: 'a', files: pkg({ dev: 'nuxt dev' }, { nuxt: '3' }) }).port, 3000);
+  assert.equal(detectApp({ folder: 'a', files: pkg({ dev: 'vite dev' }, { '@sveltejs/kit': '2' }) }).port, 5173);
+});
+
+test('django: manage.py runs the dev server on 8000', () => {
+  const d = detectApp({ folder: 'site', files: { 'manage.py': 'import django' }, entries: ['manage.py'] });
+  assert.equal(d.command, 'python manage.py runserver 8000');
+  assert.equal(d.port, 8000);
+});
+
+test('fastapi without uvicorn.run is started through uvicorn on 8000', () => {
+  const d = detectApp({ folder: 'api', files: { 'main.py': 'from fastapi import FastAPI\napp = FastAPI()' } });
+  assert.equal(d.command, 'uvicorn main:app --port 8000');
+  assert.equal(d.port, 8000);
+});
+
+test('a python file that runs its own server keeps python <file> and its port= argument', () => {
+  const d = detectApp({ folder: 'api', files: { 'main.py': 'app = FastAPI()\nuvicorn.run(app, host="127.0.0.1", port=8100)' } });
+  assert.equal(d.command, 'python main.py');
+  assert.equal(d.port, 8100);
+});
+
+test('Procfile web process, with $PORT filled in', () => {
+  const d = detectApp({ folder: 'p', files: { Procfile: 'worker: node jobs.js\nweb: gunicorn app:app --bind 127.0.0.1:$PORT\n' } });
+  assert.equal(d.command, 'gunicorn app:app --bind 127.0.0.1:5000');
+  assert.equal(d.port, 5000);
+});

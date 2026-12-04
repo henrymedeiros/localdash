@@ -4,13 +4,12 @@ import { execFile } from 'node:child_process';
 import { readFileSync, writeFileSync, renameSync, openSync, closeSync, mkdirSync, existsSync, rmSync, readdirSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { validateApps, tailLines, detectApp, parseEnv, formatEnv, makeId, reorderApps, PYTHON_ENTRIES } from './lib.mjs';
-import { configDir, loadApps } from './config.mjs';
+import { validateApps, tailLines, detectApp, planScan, parseEnv, formatEnv, makeId, reorderApps, PYTHON_ENTRIES } from './lib.mjs';
+import { configDir, loadApps, loadSettings, saveSettings } from './config.mjs';
 import { t, pickLang } from './messages.mjs';
 import { spawnApp, pidsOnPort, killTree, openUrl } from './proc.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
-const PROJECTS = path.dirname(ROOT); // the folder the launcher lives in, used for suggestions
 const PORT = Number(process.env.LOCALDASH_PORT ?? 4300);
 const HOST = '127.0.0.1';
 const URL_SELF = `http://${HOST}:${PORT}/`;
@@ -21,6 +20,8 @@ mkdirSync(LOGS, { recursive: true });
 const APPS_FILE = path.join(CONFIG, 'apps.json');
 // the Windows-only version kept apps.json next to the code
 let apps = loadApps(APPS_FILE, path.join(ROOT, 'apps.json'));
+const SETTINGS_FILE = path.join(CONFIG, 'settings.json');
+let settings = loadSettings(SETTINGS_FILE); // { projectsDir }
 /** id -> { proc, exitCode, starting } */
 const runtime = new Map();
 const rt = (id) => {
@@ -128,29 +129,57 @@ async function status() {
 /* ---------- adding / editing apps ---------- */
 
 const DETECT_FILES = [
-  'package.json', 'README.md', 'readme.md', 'run.bat',
+  'package.json', 'Procfile', 'manage.py', 'README.md', 'readme.md', 'run.bat',
   'vite.config.ts', 'vite.config.js', 'vite.config.mjs',
   ...PYTHON_ENTRIES,
   'server.js', 'server.mjs', 'server.ts', 'index.js', 'index.mjs',
   'server/index.ts', 'server/index.js', 'server/config.ts', 'server/config.js', 'src/server.ts', 'src/server.js',
 ];
 
-function detect(cwd) {
+/** @param {string} cwd @param {number[]} [usedPorts] ports a static server must avoid */
+function detect(cwd, usedPorts = apps.map((a) => a.port)) {
   if (!cwd || !existsSync(cwd) || !statSync(cwd).isDirectory()) throw new UserError('folderNotFound');
   const files = {};
   for (const rel of DETECT_FILES) {
     const p = path.join(cwd, rel);
     if (existsSync(p) && statSync(p).size < 300_000) files[rel] = readFileSync(p, 'utf8');
   }
-  const htmlFiles = readdirSync(cwd).filter((f) => /\.html?$/i.test(f)).sort();
-  return detectApp({ folder: path.basename(cwd), files, htmlFiles, usedPorts: apps.map((a) => a.port) });
+  const entries = readdirSync(cwd);
+  const htmlFiles = entries.filter((f) => /\.html?$/i.test(f)).sort();
+  return detectApp({ folder: path.basename(cwd), files, entries, htmlFiles, usedPorts });
+}
+
+const SKIP_DIRS = new Set(['node_modules', 'venv', '__pycache__']);
+
+/** Project-looking subfolders of `dir` (not hidden, not dependency folders, not localdash itself). */
+function subfolders(dir) {
+  return readdirSync(dir, { withFileTypes: true })
+    .filter((d) => d.isDirectory() && !d.name.startsWith('.') && !SKIP_DIRS.has(d.name) && path.join(dir, d.name) !== ROOT)
+    .map((d) => path.join(dir, d.name));
+}
+
+/** Every subfolder of `dir` with what detection makes of it, as a checklist (see planScan). */
+function scan(dir) {
+  if (!dir || !existsSync(dir) || !statSync(dir).isDirectory()) throw new UserError('folderNotFound');
+  dir = path.resolve(dir);
+  const found = [];
+  const used = apps.map((a) => a.port); // grows, so each plain-HTML folder gets its own static port
+  for (const cwd of subfolders(dir).slice(0, 200)) {
+    try {
+      const d = detect(cwd, used);
+      found.push({ cwd, ...d });
+      if (d.port) used.push(d.port);
+    } catch { /* unreadable folder */ }
+  }
+  settings = { ...settings, projectsDir: dir };
+  saveSettings(SETTINGS_FILE, settings);
+  return { dir, items: planScan(found, apps) };
 }
 
 function folderSuggestions() {
+  if (!settings.projectsDir) return [];
   try {
-    return readdirSync(PROJECTS, { withFileTypes: true })
-      .filter((d) => d.isDirectory() && !d.name.startsWith('.') && path.join(PROJECTS, d.name) !== ROOT)
-      .map((d) => path.join(PROJECTS, d.name))
+    return subfolders(settings.projectsDir)
       .filter((p) => !apps.some((a) => path.resolve(a.cwd) === path.resolve(p)));
   } catch {
     return [];
@@ -211,7 +240,7 @@ function runPicker(start) {
     execFile('powershell', ['-NoProfile', '-NonInteractive', '-STA', '-EncodedCommand', encodePs(ps)], {
       windowsHide: true,
       encoding: 'utf8',
-      env: { ...process.env, START: start || PROJECTS, TITLE: title },
+      env: { ...process.env, START: start || settings.projectsDir || '', TITLE: title },
     }, (e, out, err) => {
       if (e || err?.trim()) console.error('folder picker:', e?.message ?? '', err);
       resolve(out?.trim() || null);
@@ -326,6 +355,8 @@ const server = http.createServer(async (req, res) => {
         case '/api/status': return send(res, 200, await status());
         case '/api/boot': return send(res, 200, { enabled: bootEnabled() });
         case '/api/folders': return send(res, 200, folderSuggestions());
+        case '/api/settings': return send(res, 200, { projectsDir: settings.projectsDir ?? '' });
+        case '/api/scan': return send(res, 200, scan(q('dir')));
         case '/api/detect': return send(res, 200, detect(q('cwd')));
         case '/api/log': {
           const app = apps.find((a) => a.id === q('id'));

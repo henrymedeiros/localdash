@@ -70,6 +70,20 @@
   }
   #list.sorting > li.dragging { transition: box-shadow .15s, background .15s; }
   body.sorting, body.sorting * { cursor: grabbing !important; user-select: none; }
+  .empty p { margin: 0 0 14px; }
+  .scan-list { list-style: none; margin: 0 0 16px; padding: 0; display: grid; gap: 0; max-height: 46vh; overflow: auto;
+    border: 1px solid var(--line); border-radius: 10px; }
+  .scan-list:empty { display: none; }
+  .scan-list li { background: none; border: none; border-radius: 0; padding: 0; }
+  .scan-list li + li { border-top: 1px solid var(--line); }
+  .scan-list label { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; padding: 10px 14px; cursor: pointer; }
+  .scan-list label:hover { background: #202024; }
+  .scan-list input { grid-row: span 2; margin-top: 3px; accent-color: var(--on); width: 16px; height: 16px; }
+  .scan-list .what { font-size: 12px; color: var(--muted); font-family: ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
+  .scan-list .why { color: var(--wait); font-family: inherit; }
+  .scan-list .off { opacity: .6; cursor: default; }
+  .scan-list .off:hover { background: none; }
+  .intro { color: var(--muted); font-size: 13px; margin: -8px 0 16px; }
   .empty { border: 1px dashed var(--line); border-radius: 12px; padding: 32px; text-align: center; color: var(--muted); }
 
   .subbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: -14px 0 22px; flex-wrap: wrap; }
@@ -128,6 +142,7 @@
     </div>
     <div class="actions">
       <button id="add" data-i18n="addApp"></button>
+      <button id="scan" data-i18n="scanFolder"></button>
       <button id="startAll" data-i18n="startAll"></button>
       <button id="restartAll" data-i18n="restartAll" data-i18n-title="restartAllTitle"></button>
       <button id="shutdown" class="danger" data-i18n="stopAll"></button>
@@ -182,6 +197,29 @@
       <span class="spacer"></span>
       <button type="button" id="cancel" data-i18n="cancel"></button>
       <button type="submit" class="primary" id="save"></button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="scanDlg" aria-labelledby="scanTitle">
+  <form id="scanForm" method="dialog" novalidate>
+    <h2 id="scanTitle" data-i18n="scanTitle"></h2>
+    <p class="intro" data-i18n="scanIntro"></p>
+    <div class="field">
+      <label for="scanDir"><span data-i18n="f_folder"></span></label>
+      <div class="inline">
+        <input type="text" id="scanDir" class="mono" autocomplete="off" data-i18n-placeholder="f_folderPh">
+        <button type="button" id="scanPick" data-i18n="choose"></button>
+        <button type="button" id="scanGo" data-i18n="scanBtn"></button>
+      </div>
+    </div>
+    <p class="hint" id="scanHint" role="status"></p>
+    <ul class="scan-list" id="scanList"></ul>
+    <p class="err" id="scanErr" role="alert" hidden></p>
+    <div class="foot">
+      <span class="spacer"></span>
+      <button type="button" id="scanCancel" data-i18n="cancel"></button>
+      <button type="submit" class="primary" id="scanAdd" disabled></button>
     </div>
   </form>
 </dialog>
@@ -251,7 +289,8 @@ function render(apps) {
   const ids = new Set(apps.map((a) => 'app-' + a.id));
   for (const li of [...list.children]) if (!ids.has(li.id)) li.remove();
   if (!apps.length) {
-    list.innerHTML = `<li class="empty">${tr('emptyListHtml')}</li>`;
+    list.innerHTML = `<li class="empty"><p>${tr('emptyListHtml')}</p><button class="primary" data-act="scan">${tr('scanCta')}</button></li>`;
+    list.querySelector('[data-act=scan]').onclick = openScan;
     return;
   }
   for (const a of apps) {
@@ -543,6 +582,100 @@ $('#remove').onclick = async () => {
   } finally { $('#remove').disabled = false; }
 };
 
+/* ---------- scan a folder ---------- */
+const scanDlg = $('#scanDlg');
+let plan = [];
+
+function scanCount() {
+  const n = plan.filter((p) => p.selected).length;
+  $('#scanAdd').textContent = n === 1 ? tr('scanAddOne') : tr('scanAdd', { count: n });
+  $('#scanAdd').disabled = n === 0;
+}
+
+function renderPlan() {
+  $('#scanList').replaceChildren(...plan.map((p, i) => {
+    const li = document.createElement('li');
+    const label = document.createElement('label');
+    const box = Object.assign(document.createElement('input'), { type: 'checkbox', checked: p.selected });
+    const blocked = !p.command || !p.port || p.clash;
+    box.disabled = Boolean(blocked);
+    if (blocked) label.className = 'off';
+    box.onchange = () => { plan[i].selected = box.checked; scanCount(); };
+    const name = Object.assign(document.createElement('span'), { textContent: p.name });
+    const what = Object.assign(document.createElement('span'), { className: 'what' });
+    if (p.command) what.append(`${p.command} · ${tr('metaPort', { port: p.port ?? '?' })}`);
+    const why = p.clash ? tr('scanClash', { port: p.port, name: p.clash }) : !p.command ? tr('scanUnknown') : '';
+    if (why) what.append(...(p.command ? [' — '] : []), Object.assign(document.createElement('span'), { className: 'why', textContent: why }));
+    label.append(box, name, what);
+    li.append(label);
+    return li;
+  }));
+  scanCount();
+}
+
+async function runScan() {
+  const dir = $('#scanDir').value.trim();
+  if (!dir) return;
+  $('#scanErr').hidden = true;
+  $('#scanHint').className = 'hint';
+  $('#scanHint').textContent = tr('scanning');
+  $('#scanGo').disabled = true;
+  try {
+    const r = await get('/api/scan?dir=' + encodeURIComponent(dir));
+    if (!r.ok) { plan = []; renderPlan(); $('#scanHint').textContent = await errorOf(r); return; }
+    const res = await r.json();
+    $('#scanDir').value = res.dir;
+    plan = res.items;
+    renderPlan();
+    $('#scanHint').textContent = plan.length ? '' : tr('scanEmpty');
+  } finally { $('#scanGo').disabled = false; }
+}
+
+async function openScan() {
+  plan = [];
+  renderPlan();
+  $('#scanHint').textContent = '';
+  $('#scanErr').hidden = true;
+  const s = await (await get('/api/settings')).json().catch(() => ({}));
+  $('#scanDir').value = s.projectsDir ?? '';
+  scanDlg.showModal();
+  $('#scanDir').focus();
+  if (s.projectsDir) runScan();
+}
+
+$('#scan').onclick = openScan;
+$('#scanGo').onclick = runScan;
+$('#scanDir').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); runScan(); } });
+$('#scanCancel').onclick = () => scanDlg.close();
+$('#scanPick').onclick = async () => {
+  $('#scanPick').disabled = true;
+  $('#scanPick').textContent = tr('opening');
+  try {
+    const { path } = await (await post('/api/pick-folder?start=' + encodeURIComponent($('#scanDir').value.trim()))).json();
+    if (path) { $('#scanDir').value = path; runScan(); }
+  } finally { $('#scanPick').disabled = false; $('#scanPick').textContent = tr('choose'); }
+};
+$('#scanForm').onsubmit = async (e) => {
+  e.preventDefault();
+  const picked = plan.filter((p) => p.selected);
+  $('#scanAdd').disabled = true;
+  $('#scanAdd').textContent = tr('scanAdding');
+  const failed = [];
+  // one at a time: each save checks ports against the apps saved before it
+  for (const p of picked) {
+    const r = await post('/api/apps', {
+      cwd: p.cwd, name: p.name, description: '', command: p.command, port: p.port, path: p.path,
+      envText: Object.entries(p.env ?? {}).map(([k, v]) => `${k}=${v}`).join('\n'), autostart: false,
+    });
+    if (!r.ok) failed.push(`${p.name}: ${await errorOf(r)}`);
+  }
+  refresh();
+  if (!failed.length) return scanDlg.close();
+  $('#scanErr').textContent = `${tr('scanErrors')} ${failed.join('; ')}`;
+  $('#scanErr').hidden = false;
+  runScan();
+};
+
 /* ---------- header ---------- */
 $('#add').onclick = () => openEditor(null);
 $('#startAll').onclick = () => act('all', '/api/start');
@@ -572,8 +705,12 @@ boot.onchange = async () => {
   } finally { boot.disabled = false; }
 };
 
-refresh();
+await refresh();
 setInterval(refresh, 1500);
+if (!last.length) {
+  const s = await (await get('/api/settings')).json().catch(() => ({}));
+  if (!s.projectsDir) openScan();
+}
 </script>
 </body>
 </html>

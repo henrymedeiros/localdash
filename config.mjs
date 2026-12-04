@@ -17,6 +17,17 @@ export function configDir({ platform = process.platform, env = process.env, home
   return path.join(env.XDG_CONFIG_HOME ?? path.join(home, '.config'), 'localdash');
 }
 
+/** Small preferences ({ projectsDir }); a broken or missing file means defaults. @param {string} file */
+export function loadSettings(file) {
+  try { return JSON.parse(readFileSync(file, 'utf8')); } catch { return {}; }
+}
+
+/** @param {string} file @param {Record<string, unknown>} settings */
+export function saveSettings(file, settings) {
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, JSON.stringify(settings, null, 2) + '\n');
+}
+
 /**
  * The saved apps. The first run copies `legacy` (the apps.json of the Windows-only version) if it exists.
  * @param {string} file @param {string} legacy

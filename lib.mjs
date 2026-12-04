@@ -35,6 +35,9 @@ function serverPort(files) {
   // a default in code: PORT", 8756)  |  PORT ?? 4321  |  PORT || 3000  |  PORT = 3000
   const def = code.match(/\bPORT\b["']?\s*(?:,|\?\?|\|\||=)\s*(?:int\(\s*)?(\d{4,5})\b/);
   if (def) return Number(def[1]);
+  // a keyword argument: app.run(port=5001), uvicorn.run(app, port=8100)
+  const kw = code.match(/\bport\s*=\s*(\d{4,5})\b/);
+  if (kw) return Number(kw[1]);
   const url = code.match(/(?:localhost|127\.0\.0\.1):(\d{4,5})\b/);
   return url ? Number(url[1]) : null;
 }
@@ -48,29 +51,65 @@ function vitePort(files) {
 // "start" scripts that serve a production build (need a build first): prefer "dev" over them
 const PROD_START = /\b(next|nuxt|remix-serve)\s+start\b|\b(vite|astro)\s+preview\b|^serve\b/;
 
+const LOCKFILES = [['pnpm-lock.yaml', 'pnpm'], ['yarn.lock', 'yarn'], ['bun.lockb', 'bun'], ['bun.lock', 'bun']];
+
+/** How `pm` runs the package.json script `name`. */
+function runScript(pm, name) {
+  if (name === 'start') return `${pm} start`;
+  return pm === 'npm' || pm === 'bun' ? `${pm} run ${name}` : `${pm} ${name}`;
+}
+
+const flagPort = (cmd) => {
+  const m = cmd.match(/(?:--port|-p)[ =](\d{2,5})\b/);
+  return m ? Number(m[1]) : null;
+};
+
+/** The port a dev-server script listens on by default, or null when it is not a known one. */
+function frameworkPort(script, files) {
+  if (/^vite(?:\s+(?:dev|serve))?(?:\s+-|\s*$)/.test(script)) return vitePort(files); // vite, vite dev, sveltekit
+  if (/^astro\s+dev\b/.test(script)) return 4321;
+  if (/^(?:next|nuxt|nuxi)\s+dev\b/.test(script)) return 3000;
+  return null;
+}
+
 /**
  * Best guess of how to run a project folder.
- * input: { folder, files: {relPath: text}, htmlFiles?: string[], usedPorts?: number[] }
+ * input: { folder, files: {relPath: text}, entries?: top-level names, htmlFiles?: string[], usedPorts?: number[] }
  */
-export function detectApp({ folder, files, htmlFiles = [], usedPorts = [] }) {
+export function detectApp({ folder, files, entries = [], htmlFiles = [], usedPorts = [] }) {
   const out = { name: prettyName(folder), command: '', port: null, path: '/', env: {} };
   const all = Object.values(files).join('\n');
   let pkg = null;
   try { pkg = files['package.json'] ? JSON.parse(files['package.json']) : null; } catch { /* broken package.json */ }
   const deps = pkg ? { ...pkg.dependencies, ...pkg.devDependencies } : {};
-  const py = PYTHON_ENTRIES.find((f) => f in files);
-
+  const pm = LOCKFILES.find(([f]) => entries.includes(f))?.[1] ?? 'npm';
   const scripts = pkg?.scripts ?? {};
   const useDev = scripts.dev && (!scripts.start || PROD_START.test(scripts.start));
-  if (useDev) out.command = 'npm run dev';
-  else if (scripts.start) out.command = 'npm start';
-  else if (py) out.command = `python ${py}`;
+  const script = useDev ? scripts.dev : scripts.start;
+  const web = files.Procfile?.match(/^web:\s*(.+?)\s*$/m)?.[1];
+  const py = PYTHON_ENTRIES.find((f) => f in files);
 
-  if (useDev && /^vite\b/.test(scripts.dev)) out.port = vitePort(files);
-  else if (out.command) {
-    out.port = serverPort(files);
-    if (!out.port && deps.next) out.port = 3000;
-    if (!out.port && /\bflask\b/i.test(all)) out.port = 5000;
+  if (script) {
+    out.command = runScript(pm, useDev ? 'dev' : 'start');
+    out.port = flagPort(script) ?? frameworkPort(script, files) ?? serverPort(files)
+      ?? (deps.next || deps.nuxt ? 3000 : null);
+  } else if (web) {
+    const port = /\$\{?PORT\}?/.test(web) ? 5000 : flagPort(web) ?? Number(web.match(/:(\d{4,5})\b/)?.[1] ?? 5000);
+    out.command = web.replace(/\$\{?PORT\}?/g, String(port));
+    out.port = port;
+  } else if ('manage.py' in files || entries.includes('manage.py')) {
+    out.command = 'python manage.py runserver 8000';
+    out.port = 8000;
+  } else if (py) {
+    const code = files[py];
+    const fastapi = code.match(/(\w+)\s*=\s*FastAPI\(/);
+    if (fastapi && !/\buvicorn\.run\(/.test(code)) {
+      out.command = `uvicorn ${py.replace(/\.py$/, '')}:${fastapi[1]} --port 8000`;
+      out.port = 8000;
+    } else {
+      out.command = `python ${py}`;
+      out.port = serverPort(files) ?? (/\bflask\b/i.test(all) ? 5000 : null);
+    }
   } else if (htmlFiles.length) {
     let port = STATIC_BASE_PORT;
     while (usedPorts.includes(port)) port++;
@@ -82,6 +121,25 @@ export function detectApp({ folder, files, htmlFiles = [], usedPorts = [] }) {
   for (const flag of ['NO_BROWSER', 'NO_OPEN']) if (all.includes(flag)) out.env[flag] = '1';
   if (deps['react-scripts']) out.env.BROWSER = 'none';
   return out;
+}
+
+const samePath = (a, b) => a.replace(/[\\/]+$/, '').toLowerCase() === b.replace(/[\\/]+$/, '').toLowerCase();
+
+/**
+ * Turns detected projects into a checklist: drops the ones already on the panel, and pre-selects only those
+ * that can run without clashing on a port with an app or with an earlier pick.
+ */
+export function planScan(found, apps) {
+  const taken = new Map(apps.map((a) => [a.port, a.name]));
+  const plan = [];
+  for (const f of found) {
+    if (apps.some((a) => samePath(a.cwd, f.cwd))) continue;
+    const runnable = Boolean(f.command && f.port);
+    const clash = runnable ? taken.get(f.port) : undefined;
+    plan.push({ ...f, selected: runnable && !clash, ...(clash ? { clash } : {}) });
+    if (runnable && !clash) taken.set(f.port, f.name);
+  }
+  return plan;
 }
 
 export function parseEnv(text) {

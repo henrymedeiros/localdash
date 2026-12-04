@@ -50,21 +50,6 @@ Zero dependencies. Windows, macOS and Linux. English and Portuguese.
 It also notices `NO_BROWSER` / `NO_OPEN` flags in the code and sets them, so apps don't pop open a tab on every
 start. Everything detected can be edited before saving.
 
-## Why not PM2, mprocs or Overmind?
-
-They're great, and they solve a different problem.
-
-| | localdash | PM2 | mprocs | Overmind / Foreman |
-| --- | --- | --- | --- | --- |
-| Setup | scan a folder | a command or an ecosystem file per app | a `mprocs.yaml` | a `Procfile` per project |
-| Interface | web page | CLI (web dashboard is the paid PM2 Plus) | terminal UI | terminal |
-| Works out commands and ports | yes | no | no | no |
-| Many unrelated projects in one place | yes | yes | yes | one project at a time |
-| Built for | your dev machine | production Node servers | running several commands side by side | one app's processes |
-
-If you live in the terminal and like config files, mprocs is lovely. localdash is for the folder full of side
-projects you start a few times a week and never remember which port or which command.
-
 ## Usage
 
 ```sh

@@ -3,7 +3,7 @@ import net from 'node:net';
 import { readFileSync, writeFileSync, renameSync, openSync, closeSync, mkdirSync, existsSync, rmSync, readdirSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { validateApps, tailLines, detectApp, planScan, parseEnv, formatEnv, makeId, reorderApps, PYTHON_ENTRIES } from './lib.mjs';
+import { validateApps, tailLines, detectProject, appState, planScan, PART_DIRS, parseEnv, formatEnv, makeId, reorderApps, PYTHON_ENTRIES } from './lib.mjs';
 import { configDir, loadApps, loadSettings, saveSettings } from './config.mjs';
 import { t, pickLang } from './messages.mjs';
 import { bootEnabled, setBoot, pickFolder, pickerKind } from './desktop.mjs';
@@ -22,7 +22,7 @@ const APPS_FILE = path.join(CONFIG, 'apps.json');
 let apps = loadApps(APPS_FILE, path.join(ROOT, 'apps.json'));
 const SETTINGS_FILE = path.join(CONFIG, 'settings.json');
 let settings = loadSettings(SETTINGS_FILE); // { projectsDir }
-/** id -> { proc, exitCode, starting } */
+/** `${appId}#${serviceIndex}` -> { proc, exitCode, starting } */
 const runtime = new Map();
 const rt = (id) => {
   if (!runtime.has(id)) runtime.set(id, { proc: null, exitCode: null, starting: false });
@@ -30,7 +30,9 @@ const rt = (id) => {
 };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const logFile = (id) => path.join(LOGS, `${id}.log`);
+/** The first service keeps the plain `<id>.log` name (what single-service apps always had). */
+const logFile = (id, i = 0) => path.join(LOGS, i ? `${id}.${i}.log` : `${id}.log`);
+const key = (app, i) => `${app.id}#${i}`;
 
 class UserError extends Error {
   /** @param {string} key a text in messages.mjs @param {Record<string, unknown>} [params] */
@@ -56,18 +58,24 @@ function portOpen(port) {
 }
 
 async function startApp(app, lang = 'en') {
-  const r = rt(app.id);
-  if (r.starting || (r.proc && r.proc.exitCode === null) || (await portOpen(app.port))) return;
-  const fd = openSync(logFile(app.id), 'w');
-  if (!existsSync(app.cwd)) {
-    writeFileSync(fd, t(lang, 'logFolderNotFound', { path: app.cwd }) + '\n');
+  await Promise.all(app.services.map((svc, i) => startService(app, svc, i, lang)));
+}
+
+/** Starts one service unless it has no command (watch-only), is already running or its port is taken. */
+async function startService(app, svc, i, lang) {
+  const r = rt(key(app, i));
+  if (!svc.command || r.starting || (r.proc && r.proc.exitCode === null) || (await portOpen(svc.port))) return;
+  const cwd = path.resolve(app.cwd, svc.dir);
+  const fd = openSync(logFile(app.id, i), 'w');
+  if (!existsSync(cwd)) {
+    writeFileSync(fd, t(lang, 'logFolderNotFound', { path: cwd }) + '\n');
     closeSync(fd);
     r.exitCode = -1;
     return;
   }
   const proc = spawnApp({
-    command: app.command,
-    cwd: app.cwd,
+    command: svc.command,
+    cwd,
     // Python block-buffers stdout when it goes to a file, so prints would never show in the log
     env: { ...process.env, PYTHONUNBUFFERED: '1', ...app.env },
     stdio: ['ignore', fd, fd],
@@ -88,14 +96,16 @@ async function startApp(app, lang = 'en') {
 }
 
 async function stopApp(app) {
-  const r = rt(app.id);
-  const proc = r.proc;
-  r.proc = null;
-  if (proc && proc.exitCode === null) await killTree(proc.pid);
-  // also whatever is listening on the port (e.g. started outside the launcher)
-  for (const pid of await pidsOnPort(app.port)) await killTree(pid);
-  for (let i = 0; i < 20 && (await portOpen(app.port)); i++) await sleep(250);
-  Object.assign(r, { starting: false, exitCode: null });
+  await Promise.all(app.services.map(async (svc, i) => {
+    const r = rt(key(app, i));
+    const proc = r.proc;
+    r.proc = null;
+    if (proc && proc.exitCode === null) await killTree(proc.pid);
+    // also whatever is listening on the port (started outside localdash, or by another service's command)
+    for (const pid of await pidsOnPort(svc.port)) await killTree(pid);
+    for (let n = 0; n < 20 && (await portOpen(svc.port)); n++) await sleep(250);
+    Object.assign(r, { starting: false, exitCode: null });
+  }));
 }
 
 async function restartApp(app, lang) {
@@ -105,22 +115,33 @@ async function restartApp(app, lang) {
 
 /** Running, starting or failed: what "Restart all" should touch (stopped apps stay stopped). */
 async function isActive(app) {
-  const r = rt(app.id);
-  return r.starting || r.exitCode !== null || (r.proc && r.proc.exitCode === null) || (await portOpen(app.port));
+  const states = await serviceStates(app);
+  return states.some((st) => st !== 'off');
+}
+
+/** on / starting / error / off for each service. A watch-only service is "starting" while its app starts. */
+async function serviceStates(app) {
+  const ups = await Promise.all(app.services.map((svc) => portOpen(svc.port)));
+  const rs = app.services.map((_, i) => rt(key(app, i)));
+  rs.forEach((r, i) => { if (ups[i]) r.starting = false; });
+  const appStarting = rs.some((r) => r.starting);
+  return app.services.map((svc, i) => {
+    if (ups[i]) return 'on';
+    if (rs[i].starting || (!svc.command && appStarting)) return 'starting';
+    return rs[i].exitCode !== null ? 'error' : 'off';
+  });
 }
 
 async function status() {
   return Promise.all(
     apps.map(async (a) => {
-      const r = rt(a.id);
-      const up = await portOpen(a.port);
-      if (up) r.starting = false;
-      const state = up ? 'on' : r.starting ? 'starting' : r.exitCode !== null ? 'error' : 'off';
+      const states = await serviceStates(a);
       return {
         ...a,
         envText: formatEnv(a.env),
-        url: `http://${HOST}:${a.port}${a.path}`,
-        state,
+        url: `http://${HOST}:${a.services[0].port}${a.path}`,
+        state: appState(states),
+        services: a.services.map((svc, i) => ({ ...svc, state: states[i], url: `http://${HOST}:${svc.port}/` })),
       };
     }),
   );
@@ -136,17 +157,29 @@ const DETECT_FILES = [
   'server/index.ts', 'server/index.js', 'server/config.ts', 'server/config.js', 'src/server.ts', 'src/server.js',
 ];
 
-/** @param {string} cwd @param {number[]} [usedPorts] ports a static server must avoid */
-function detect(cwd, usedPorts = apps.map((a) => a.port)) {
-  if (!cwd || !existsSync(cwd) || !statSync(cwd).isDirectory()) throw new UserError('folderNotFound');
+/** What detection sees in one folder (without the folder name). @param {string} dir */
+function readForDetect(dir) {
   const files = {};
   for (const rel of DETECT_FILES) {
-    const p = path.join(cwd, rel);
+    const p = path.join(dir, rel);
     if (existsSync(p) && statSync(p).size < 300_000) files[rel] = readFileSync(p, 'utf8');
   }
-  const entries = readdirSync(cwd);
-  const htmlFiles = entries.filter((f) => /\.html?$/i.test(f)).sort();
-  return detectApp({ folder: path.basename(cwd), files, entries, htmlFiles, usedPorts });
+  const entries = readdirSync(dir);
+  return { files, entries, htmlFiles: entries.filter((f) => /\.html?$/i.test(f)).sort() };
+}
+
+const allPorts = () => apps.flatMap((a) => a.services.map((s) => s.port));
+
+/** @param {string} cwd @param {number[]} [usedPorts] ports a static server must avoid */
+function detect(cwd, usedPorts = allPorts()) {
+  if (!cwd || !existsSync(cwd) || !statSync(cwd).isDirectory()) throw new UserError('folderNotFound');
+  const root = readForDetect(cwd);
+  const subs = {};
+  for (const d of PART_DIRS) {
+    const p = path.join(cwd, d);
+    if (root.entries.includes(d) && statSync(p).isDirectory()) subs[d] = readForDetect(p);
+  }
+  return detectProject({ folder: path.basename(cwd), root, subs, usedPorts });
 }
 
 const SKIP_DIRS = new Set(['node_modules', 'venv', '__pycache__']);
@@ -173,12 +206,12 @@ function scan(dir) {
   if (!dir || !existsSync(dir) || !statSync(dir).isDirectory()) throw new UserError('folderNotFound');
   dir = path.resolve(dir);
   const found = [];
-  const used = apps.map((a) => a.port); // grows, so each plain-HTML folder gets its own static port
+  const used = allPorts(); // grows, so each plain-HTML folder gets its own static port
   for (const cwd of subfolders(dir).slice(0, 200)) {
     try {
       const d = detect(cwd, used);
       found.push({ cwd, ...d });
-      if (d.port) used.push(d.port);
+      for (const svc of d.services) if (svc.port) used.push(svc.port);
     } catch { /* unreadable folder */ }
   }
   settings = { ...settings, projectsDir: dir };
@@ -197,26 +230,37 @@ function folderSuggestions() {
 }
 
 
+/** Adds or edits an app from the form (services: [{ name, command, port, dir }], or a single command + port). */
 function saveApp(body) {
-  const port = Number(body.port);
   const env = parseEnv(String(body.envText ?? ''));
+  const rawServices = Array.isArray(body.services) ? body.services : [{ name: '', command: body.command, port: body.port, dir: '' }];
+  const services = rawServices.map((svc) => ({
+    name: String(svc.name ?? '').trim(),
+    command: String(svc.command ?? '').trim(),
+    port: Number(svc.port),
+    dir: String(svc.dir ?? '').trim().replace(/^[\\/]+|[\\/]+$/g, ''),
+  }));
   const entry = {
     name: String(body.name ?? '').trim(),
     description: String(body.description ?? '').trim(),
     cwd: String(body.cwd ?? '').trim(),
-    command: String(body.command ?? '').trim(),
-    port,
     path: '/' + String(body.path ?? '').trim().replace(/^\/+/, ''),
     autostart: body.autostart !== false,
     env,
+    services,
   };
   if (!entry.name) throw new UserError('nameRequired');
   if (!entry.cwd || !existsSync(entry.cwd)) throw new UserError('folderNotFound');
-  if (!entry.command) throw new UserError('commandRequired');
-  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new UserError('portInvalid');
-  if (port === PORT) throw new UserError('portIsPanel', { port: PORT });
-  const other = apps.find((a) => a.port === port && a.id !== body.id);
-  if (other) throw new UserError('portTaken', { port, name: other.name });
+  if (!services.some((svc) => svc.command)) throw new UserError('commandRequired');
+  const seen = new Set();
+  for (const { port } of services) {
+    if (!Number.isInteger(port) || port < 1 || port > 65535) throw new UserError('portInvalid');
+    if (port === PORT) throw new UserError('portIsPanel', { port: PORT });
+    if (seen.has(port)) throw new UserError('portTwice', { port });
+    seen.add(port);
+    const other = apps.find((a) => a.id !== body.id && a.services.some((svc) => svc.port === port));
+    if (other) throw new UserError('portTaken', { port, name: other.name });
+  }
 
   if (body.id) {
     const i = apps.findIndex((a) => a.id === body.id);
@@ -224,11 +268,11 @@ function saveApp(body) {
     const next = [...apps];
     next[i] = { id: body.id, ...entry };
     saveApps(next);
-    return next[i];
+    return apps[i];
   }
   const added = { id: makeId(entry.name, apps.map((a) => a.id)), ...entry };
   saveApps([...apps, added]);
-  return added;
+  return apps.at(-1);
 }
 
 async function removeApp(id) {
@@ -236,8 +280,10 @@ async function removeApp(id) {
   if (!app) throw new UserError('appNotFound');
   await stopApp(app);
   saveApps(apps.filter((a) => a.id !== id));
-  runtime.delete(id);
-  rmSync(logFile(id), { force: true });
+  app.services.forEach((_, i) => {
+    runtime.delete(key(app, i));
+    rmSync(logFile(id, i), { force: true });
+  });
 }
 
 /* ---------- http ---------- */
@@ -281,8 +327,10 @@ const server = http.createServer(async (req, res) => {
         case '/api/log': {
           const app = apps.find((a) => a.id === q('id'));
           if (!app) return send(res, 404, { error: t(lang, 'appNotFound') });
-          const has = existsSync(logFile(app.id));
-          const text = has ? tailLines(readFileSync(logFile(app.id), 'utf8'), 200) : '';
+          const i = Math.min(Number(q('s')) || 0, app.services.length - 1);
+          const file = logFile(app.id, i);
+          const has = existsSync(file);
+          const text = has ? tailLines(readFileSync(file, 'utf8'), 200) : '';
           const empty = t(lang, has ? 'logEmpty' : 'logNone');
           return send(res, 200, text || empty, 'text/plain; charset=utf-8');
         }

@@ -20,6 +20,9 @@ Zero dependencies. Windows, macOS and Linux. English and Portuguese.
   Port clashes and projects it can't figure out are flagged instead of guessed.
 - **Runs them.** Start, stop or restart one app or all of them. Stopping kills the whole process tree (the
   shell, `npm`, and the server it started), so nothing is left holding the port.
+- **Handles front end + back end.** An app can have several services, each with its own command, port and
+  subfolder. One click starts them all; each gets its own status dot and log tab, and a card turns amber when
+  only part of the app is up.
 - **Shows what's up.** A green dot means something answers on the app's port, an **Open** button takes you
   there, and **Log** shows the last 200 lines of its output.
 - **Starts with your computer** (optional): a Startup shortcut on Windows, a LaunchAgent on macOS, an XDG
@@ -40,6 +43,8 @@ Zero dependencies. Windows, macOS and Linux. English and Portuguese.
 | FastAPI | `uvicorn main:app --port 8000` (or `python main.py` if it calls `uvicorn.run`) | 8000 or `port=` |
 | Flask / plain Python (`server.py`, `app.py`, `main.py`) | `python <file>` | `PORT` default or `port=`, Flask 5000 |
 | `Procfile` | the `web:` line, with `$PORT` filled in | 5000 |
+| `dev:web` + `dev:api` (any `dev:*` / `start:*` pair) | one service per script | per script, as above |
+| `frontend/` + `backend/` (also `client/` `server/`, `web/` `api/`…) | one service per folder, detected like any project | per folder |
 | Folder of `.html` files | `python -m http.server` | a free port from 8800 |
 
 It also notices `NO_BROWSER` / `NO_OPEN` flags in the code and sets them, so apps don't pop open a tab on every
@@ -83,10 +88,20 @@ Config and logs live in your user folder, so updates never touch them:
 
 ```json
 [
-  { "id": "blog", "name": "Blog", "cwd": "/home/me/projects/blog", "command": "pnpm dev", "port": 4321,
-    "path": "/", "autostart": true, "env": { "BROWSER": "none" } }
+  {
+    "id": "shop", "name": "Shop", "cwd": "/home/me/projects/shop", "path": "/", "autostart": true,
+    "env": { "BROWSER": "none" },
+    "services": [
+      { "name": "web", "dir": "frontend", "command": "pnpm dev", "port": 5173 },
+      { "name": "api", "dir": "backend", "command": "uvicorn main:app --port 8000", "port": 8000 }
+    ]
+  }
 ]
 ```
+
+**Open** goes to the first service. A service with an empty `command` is only watched: use it when one command
+(say, `npm run dev` with `concurrently`) starts several servers and you still want a dot for each port. The older
+single-service form, `"command"` and `"port"` on the app itself, is still read.
 
 ## Good to know
 

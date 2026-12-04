@@ -136,3 +136,45 @@ test('Procfile web process, with $PORT filled in', () => {
   assert.equal(d.command, 'gunicorn app:app --bind 127.0.0.1:5000');
   assert.equal(d.port, 5000);
 });
+
+/* ---------- projects with several services ---------- */
+import { detectProject } from './lib.mjs';
+
+test('detectProject: one runnable folder is one unnamed service', () => {
+  const p = detectProject({ folder: 'blog', root: { files: pkg({ dev: 'astro dev' }) } });
+  assert.deepEqual(p.services, [{ name: '', dir: '', command: 'npm run dev', port: 4321 }]);
+  assert.equal(p.name, 'Blog');
+});
+
+test('detectProject: dev:web + dev:api scripts become two services', () => {
+  const files = pkg({ dev: 'concurrently "npm:dev:*"', 'dev:web': 'vite', 'dev:api': 'tsx watch server.ts --port 3001' });
+  const p = detectProject({ folder: 'shop', root: { files, entries: ['pnpm-lock.yaml'] } });
+  assert.deepEqual(p.services, [
+    { name: 'web', dir: '', command: 'pnpm dev:web', port: 5173 },
+    { name: 'api', dir: '', command: 'pnpm dev:api', port: 3001 },
+  ]);
+});
+
+test('detectProject: frontend/ and backend/ folders become two services', () => {
+  const p = detectProject({
+    folder: 'shop',
+    root: { files: {}, entries: ['frontend', 'backend', 'README.md'] },
+    subs: {
+      frontend: { files: pkg({ dev: 'vite' }) },
+      backend: { files: { 'main.py': 'from fastapi import FastAPI\napp = FastAPI()' } },
+    },
+  });
+  assert.deepEqual(p.services, [
+    { name: 'frontend', dir: 'frontend', command: 'npm run dev', port: 5173 },
+    { name: 'backend', dir: 'backend', command: 'uvicorn main:app --port 8000', port: 8000 },
+  ]);
+});
+
+test('detectProject: a lone runnable subfolder does not split the project', () => {
+  const p = detectProject({
+    folder: 'site',
+    root: { files: pkg({ start: 'node server/index.js' }), entries: ['server'] },
+    subs: { server: { files: {} } },
+  });
+  assert.deepEqual(p.services, [{ name: '', dir: '', command: 'npm start', port: null }]);
+});

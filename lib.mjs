@@ -9,17 +9,36 @@ export function validateApps(apps) {
     if (typeof a.id !== 'string' || !/^[\w-]+$/.test(a.id)) throw new Error(`${where}: invalid id`);
     if (seen.has(a.id)) throw new Error(`${where}: duplicate id "${a.id}"`);
     seen.add(a.id);
-    for (const k of ['name', 'cwd', 'command'])
+    for (const k of ['name', 'cwd'])
       if (typeof a[k] !== 'string' || !a[k]) throw new Error(`${where}: ${k} is required`);
-    if (!Number.isInteger(a.port) || a.port < 1 || a.port > 65535) throw new Error(`${where}: invalid port`);
+    // the single-command format (command + port) is one service
+    const { command, port, services: raw = [{ name: '', command, port }], ...rest } = a;
+    if (!Array.isArray(raw) || !raw.length) throw new Error(`${where}: needs at least one service`);
+    const services = raw.map((s, j) => {
+      if (!validPort(s.port)) throw new Error(`${where}.services[${j}]: invalid port`);
+      return { name: String(s.name ?? ''), command: String(s.command ?? ''), port: s.port, dir: String(s.dir ?? '') };
+    });
+    if (!services.some((s) => s.command)) throw new Error(`${where}: no service has a command`);
     return {
       description: '',
       path: '/',
       autostart: true,
-      ...a,
+      ...rest,
       env: { ...(a.env ?? {}) },
+      services,
     };
   });
+}
+
+const validPort = (p) => Number.isInteger(p) && p >= 1 && p <= 65535;
+
+/** One state for an app from its services' states. */
+export function appState(states) {
+  if (states.every((s) => s === 'on')) return 'on';
+  if (states.includes('starting')) return 'starting';
+  if (states.includes('on')) return 'partial';
+  if (states.includes('error')) return 'error';
+  return 'off';
 }
 
 export const PYTHON_ENTRIES = ['server.py', 'app.py', 'main.py'];
@@ -130,17 +149,62 @@ const samePath = (a, b) => a.replace(/[\\/]+$/, '').toLowerCase() === b.replace(
  * that can run without clashing on a port with an app or with an earlier pick.
  */
 export function planScan(found, apps) {
-  const taken = new Map(apps.map((a) => [a.port, a.name]));
+  const taken = new Map(apps.flatMap((a) => a.services.map((s) => [s.port, a.name])));
   const plan = [];
   for (const f of found) {
     if (apps.some((a) => samePath(a.cwd, f.cwd))) continue;
-    const runnable = Boolean(f.command && f.port);
-    const clash = runnable ? taken.get(f.port) : undefined;
-    plan.push({ ...f, selected: runnable && !clash, ...(clash ? { clash } : {}) });
-    if (runnable && !clash) taken.set(f.port, f.name);
+    const ports = f.services.map((s) => s.port);
+    const runnable = f.services.length > 0 && f.services.every((s) => s.port) && f.services.some((s) => s.command);
+    const clashPort = runnable ? ports.find((p) => taken.has(p)) : undefined;
+    const clash = clashPort === undefined ? undefined : taken.get(clashPort);
+    plan.push({ ...f, selected: runnable && !clash, ...(clash ? { clash, clashPort } : {}) });
+    if (runnable && !clash) for (const p of ports) taken.set(p, f.name);
   }
   return plan;
 }
+
+// folder pairs that usually hold the two halves of one app
+const PART_DIRS = ['frontend', 'backend', 'client', 'server', 'web', 'api', 'front', 'back', 'ui'];
+
+/**
+ * How to run a project, as services: a dev:web/dev:api script pair, a frontend/backend folder pair,
+ * or else the folder itself as one unnamed service.
+ * input: { folder, root: detectApp input without folder, subs?: { [dir]: same, for PART_DIRS present } }
+ */
+export function detectProject({ folder, root, subs = {}, usedPorts = [] }) {
+  const single = detectApp({ folder, usedPorts, ...root });
+  const out = { name: single.name, path: single.path, env: { ...single.env }, services: [] };
+
+  let pkg = null;
+  try { pkg = root.files?.['package.json'] ? JSON.parse(root.files['package.json']) : null; } catch { /* broken */ }
+  const scripts = pkg?.scripts ?? {};
+  const pm = LOCKFILES.find(([f]) => (root.entries ?? []).includes(f))?.[1] ?? 'npm';
+  for (const prefix of ['dev', 'start']) {
+    const pairs = Object.keys(scripts).filter((k) => k.startsWith(prefix + ':') && /^[\w-]+$/.test(k.slice(prefix.length + 1)));
+    if (pairs.length < 2) continue;
+    out.services = pairs.map((k) => ({
+      name: k.slice(prefix.length + 1),
+      dir: '',
+      command: runScript(pm, k),
+      port: flagPort(scripts[k]) ?? frameworkPort(scripts[k], root.files ?? {}),
+    }));
+    return out;
+  }
+
+  const parts = PART_DIRS.filter((d) => subs[d])
+    .map((d) => ({ d, found: detectApp({ folder: d, ...subs[d] }) }))
+    .filter(({ found }) => found.command);
+  if (parts.length >= 2) {
+    out.services = parts.map(({ d, found }) => ({ name: d, dir: d, command: found.command, port: found.port }));
+    for (const { found } of parts) Object.assign(out.env, found.env);
+    return out;
+  }
+
+  out.services = [{ name: '', dir: '', command: single.command, port: single.port }];
+  return out;
+}
+
+export { PART_DIRS };
 
 export function parseEnv(text) {
   const env = {};

@@ -40,6 +40,26 @@
   .on .dot { background: var(--on); box-shadow: 0 0 0 4px rgb(52 211 153 / .15); }
   .starting .dot { background: var(--wait); animation: pulse 1s ease-in-out infinite; }
   .error .dot { background: var(--err); }
+  .partial .dot { background: var(--wait); }
+  .partial .state { color: var(--wait); }
+  .chips { display: inline-flex; flex-wrap: wrap; gap: 2px 12px; }
+  .chip { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+  .chip::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: #52525b; }
+  .chip.on::before { background: var(--on); }
+  .chip.starting::before { background: var(--wait); }
+  .chip.error::before { background: var(--err); }
+  .logtabs { display: flex; gap: 4px; margin: 12px 0 -6px; }
+  .logtabs button { padding: 4px 10px; font-size: 12px; }
+  .logtabs button[aria-pressed=true] { background: #2a2a30; border-color: #52525b; }
+  .services { border: none; padding: 0; margin: 0 0 14px; min-width: 0; }
+  .services legend { padding: 0; margin-bottom: 6px; font-size: 13px; color: var(--muted); }
+  .services legend small { font-size: 12px; }
+  .svc { display: grid; grid-template-columns: 84px 96px 1fr 84px 30px; gap: 8px; margin-bottom: 8px; align-items: center; }
+  .svc.head { margin-bottom: 4px; font-size: 12px; color: var(--muted); }
+  .solo .svc { grid-template-columns: 1fr 120px; }
+  .solo [data-multi] { display: none; }
+  .services .x { padding: 6px; justify-content: center; }
+  #addSvc { padding: 2px 0; }
   @keyframes pulse { 50% { opacity: .35; } }
   .info { flex: 1; min-width: 0; }
   .name { font-weight: 600; }
@@ -79,7 +99,7 @@
   .scan-list label { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; padding: 10px 14px; cursor: pointer; }
   .scan-list label:hover { background: #202024; }
   .scan-list input { grid-row: span 2; margin-top: 3px; accent-color: var(--on); width: 16px; height: 16px; }
-  .scan-list .what { font-size: 12px; color: var(--muted); font-family: ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
+  .scan-list .what { white-space: pre-line; font-size: 12px; color: var(--muted); font-family: ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
   .scan-list .why { color: var(--wait); font-family: inherit; }
   .scan-list .off { opacity: .6; cursor: default; }
   .scan-list .off:hover { background: none; }
@@ -129,7 +149,10 @@
   .foot { display: flex; gap: 8px; align-items: center; }
   .foot .spacer { flex: 1; }
 
-  @media (max-width: 560px) { .row { flex-wrap: wrap; } .btns { width: 100%; } .pair { grid-template-columns: 1fr; } }
+  @media (max-width: 560px) {
+    .row { flex-wrap: wrap; } .btns { width: 100%; } .pair { grid-template-columns: 1fr; }
+    .svc, .solo .svc { grid-template-columns: 1fr 84px; } .svc.head { display: none; }
+  }
   @media (prefers-reduced-motion: reduce) { .starting .dot { animation: none; } #list.sorting > li:not(.dragging) { transition: none; } .switch, .switch::after { transition: none; } }
 </style>
 </head>
@@ -173,10 +196,15 @@
     <p class="hint" id="detectHint"></p>
     <label class="field"><span data-i18n="f_name"></span><input type="text" name="name" required></label>
     <label class="field"><span><span data-i18n="f_description"></span> <small data-i18n="f_optional"></small></span><input type="text" name="description"></label>
-    <div class="pair">
-      <label class="field"><span data-i18n="f_command"></span><input type="text" name="command" class="mono" placeholder="npm run dev" required></label>
-      <label class="field"><span data-i18n="f_port"></span><input type="number" name="port" min="1" max="65535" placeholder="5173" required></label>
-    </div>
+    <fieldset class="services solo" id="svcBox">
+      <legend data-multi><span data-i18n="f_services"></span> <small data-i18n="f_servicesHint"></small></legend>
+      <div class="svc head" aria-hidden="true">
+        <span data-multi data-i18n="f_svcName"></span><span data-multi data-i18n="f_svcDir"></span>
+        <span data-i18n="f_command"></span><span data-i18n="f_port"></span><span data-multi></span>
+      </div>
+      <div id="svcRows"></div>
+      <button type="button" class="link" id="addSvc" data-i18n="addService"></button>
+    </fieldset>
     <details id="advanced">
       <summary data-i18n="advanced"></summary>
       <label class="field"><span><span data-i18n="f_path"></span> <small data-i18n="f_pathHint"></small></span><input type="text" name="path" class="mono" placeholder="/"></label>
@@ -316,6 +344,7 @@ function render(apps) {
             <a class="btn primary" data-act="open" target="_blank" rel="noopener" data-i18n="open"></a>
           </div>
         </div>
+        <div class="logtabs" hidden></div>
         <pre hidden></pre>`;
       li.querySelector('[data-act=toggle]').onclick = () => {
         const cur = last.find((x) => x.id === a.id);
@@ -325,6 +354,7 @@ function render(apps) {
       li.querySelector('[data-act=log]').onclick = () => {
         openLogs.has(a.id) ? openLogs.delete(a.id) : openLogs.add(a.id);
         li.querySelector('pre').hidden = !openLogs.has(a.id);
+        li.querySelector('.logtabs').hidden = !openLogs.has(a.id) || a.services.length < 2;
         if (openLogs.has(a.id)) loadLog(a.id);
       };
       li.querySelector('[data-act=edit]').onclick = () => openEditor(last.find((x) => x.id === a.id));
@@ -332,16 +362,29 @@ function render(apps) {
       translate(li);
       list.append(li);
     }
-    li.classList.remove('on', 'off', 'starting', 'error');
+    li.classList.remove('on', 'off', 'starting', 'error', 'partial');
     li.classList.add(a.state);
     const grip = li.querySelector('[data-act=grip]');
     grip.hidden = apps.length < 2;
     grip.setAttribute('aria-label', tr('gripLabel', { name: a.name }));
     const name = li.querySelector('.name');
     name.replaceChildren(a.name, Object.assign(document.createElement('span'), { className: 'state', textContent: tr('state_' + a.state) }));
-    li.querySelector('.meta').textContent = `${a.description ? a.description + ' · ' : ''}${tr('metaPort', { port: a.port })}`;
+    const meta = li.querySelector('.meta');
+    if (a.services.length === 1) {
+      meta.textContent = `${a.description ? a.description + ' · ' : ''}${tr('metaPort', { port: a.services[0].port })}`;
+    } else {
+      // one chip per service, with its own dot: which half is down is the whole point
+      const chips = Object.assign(document.createElement('span'), { className: 'chips' });
+      chips.append(...a.services.map((svc) => Object.assign(document.createElement('span'), {
+        className: 'chip ' + svc.state,
+        textContent: `${svc.name || svc.dir || '•'} :${svc.port}`,
+        title: tr('state_' + svc.state),
+      })));
+      meta.replaceChildren(...(a.description ? [a.description + ' · '] : []), chips);
+    }
+    renderLogTabs(li, a);
     const toggle = li.querySelector('[data-act=toggle]');
-    const running = a.state === 'on' || a.state === 'starting';
+    const running = a.state === 'on' || a.state === 'starting' || a.state === 'partial';
     toggle.textContent = tr(busy.has(a.id) ? (running ? 'stopping' : 'starting') : running ? 'stop' : 'start');
     const restarting = busy.has('r:' + a.id) || busy.has('restart-all');
     toggle.disabled = busy.has(a.id) || restarting || allBusy;
@@ -352,7 +395,7 @@ function render(apps) {
     restart.disabled = busy.has(a.id) || restarting || allBusy;
     const open = li.querySelector('[data-act=open]');
     open.href = a.url;
-    open.hidden = a.state !== 'on';
+    open.hidden = a.services[0].state !== 'on';
   }
   // keep the DOM in the saved order (new rows are appended; a stale order can come from another tab)
   if (!drag) apps.forEach((a, i) => {
@@ -473,11 +516,30 @@ function setupGrip(li) {
   };
 }
 
+const logTab = new Map(); // app id -> index of the service whose log is shown
+
+/** Tabs above the log, one per service (only for apps with several). */
+function renderLogTabs(li, a) {
+  const box = li.querySelector('.logtabs');
+  box.hidden = !openLogs.has(a.id) || a.services.length < 2;
+  const sel = Math.min(logTab.get(a.id) ?? 0, a.services.length - 1);
+  const labels = a.services.map((svc) => svc.name || svc.dir || `:${svc.port}`);
+  if (box.dataset.labels !== labels.join('|')) {
+    box.dataset.labels = labels.join('|');
+    box.replaceChildren(...labels.map((label, i) => {
+      const b = Object.assign(document.createElement('button'), { type: 'button', textContent: label });
+      b.onclick = () => { logTab.set(a.id, i); renderLogTabs(li, a); loadLog(a.id); };
+      return b;
+    }));
+  }
+  [...box.children].forEach((b, i) => b.setAttribute('aria-pressed', String(i === sel)));
+}
+
 async function loadLog(id) {
   const pre = document.querySelector(`#app-${CSS.escape(id)} pre`);
   if (!pre) return;
   const atBottom = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 8;
-  pre.textContent = await (await get('/api/log?id=' + encodeURIComponent(id))).text();
+  pre.textContent = await (await get(`/api/log?id=${encodeURIComponent(id)}&s=${logTab.get(id) ?? 0}`)).text();
   if (atBottom) pre.scrollTop = pre.scrollHeight;
 }
 
@@ -490,6 +552,45 @@ let lastCwd = '';
 
 function showErr(msg) { $('#formErr').textContent = msg || ''; $('#formErr').hidden = !msg; }
 
+/** One editable row per service. With a single row the form looks like before: command + port. */
+function setServices(list) {
+  const rows = $('#svcRows');
+  rows.replaceChildren(...list.map((svc) => {
+    const row = Object.assign(document.createElement('div'), { className: 'svc' });
+    const input = (cls, value, extra = {}) => Object.assign(document.createElement('input'), { className: cls, value: value ?? '', ...extra });
+    const name = input('s-name', svc.name, { type: 'text', placeholder: 'web' });
+    const dir = input('s-dir mono', svc.dir, { type: 'text', placeholder: '.' });
+    const cmd = input('s-cmd mono', svc.command, { type: 'text', placeholder: 'npm run dev' });
+    const port = input('s-port', svc.port, { type: 'number', min: 1, max: 65535, placeholder: '5173' });
+    name.setAttribute('aria-label', tr('f_svcName'));
+    dir.setAttribute('aria-label', tr('f_svcDir'));
+    cmd.setAttribute('aria-label', tr('f_svcCommand'));
+    port.setAttribute('aria-label', tr('f_port'));
+    name.dataset.multi = dir.dataset.multi = '';
+    const x = Object.assign(document.createElement('button'), { type: 'button', className: 'link x', textContent: '×' });
+    x.dataset.multi = '';
+    x.setAttribute('aria-label', tr('removeService'));
+    x.onclick = () => { setServices(readServices().filter((_, i) => i !== [...rows.children].indexOf(row))); };
+    row.append(name, dir, cmd, port, x);
+    return row;
+  }));
+  $('#svcBox').classList.toggle('solo', list.length < 2);
+}
+
+function readServices() {
+  return [...$('#svcRows').children].map((row) => ({
+    name: row.querySelector('.s-name').value.trim(),
+    dir: row.querySelector('.s-dir').value.trim(),
+    command: row.querySelector('.s-cmd').value.trim(),
+    port: row.querySelector('.s-port').value,
+  }));
+}
+
+$('#addSvc').onclick = () => {
+  setServices([...readServices(), { name: '', dir: '', command: '', port: '' }]);
+  $('#svcRows').lastElementChild.querySelector('.s-name').focus();
+};
+
 async function openEditor(app) {
   editing = app || null;
   form.reset();
@@ -500,8 +601,9 @@ async function openEditor(app) {
   $('#save').textContent = tr(app ? 'save' : 'addAndStart');
   $('#remove').hidden = !app;
   $('#advanced').open = false;
+  setServices(app ? app.services : [{ name: '', dir: '', command: '', port: '' }]);
   if (app) {
-    for (const k of ['cwd', 'name', 'description', 'command', 'port', 'envText']) F(k).value = app[k] ?? '';
+    for (const k of ['cwd', 'name', 'description', 'envText']) F(k).value = app[k] ?? '';
     F('path').value = app.path === '/' ? '' : app.path;
     F('autostart').checked = app.autostart !== false;
     $('#advanced').open = !!(app.envText || app.path !== '/');
@@ -524,14 +626,16 @@ async function detect() {
   if (!r.ok) { hint.textContent = await errorOf(r); return; }
   const d = await r.json();
   if (!editing || !F('name').value) F('name').value = d.name;
-  if (d.command) {
-    F('command').value = d.command;
-    F('port').value = d.port ?? '';
+  if (d.services.some((svc) => svc.command)) {
+    setServices(d.services);
     F('path').value = d.path === '/' ? '' : d.path;
     F('envText').value = Object.entries(d.env).map(([k, v]) => `${k}=${v}`).join('\n');
     if (d.path !== '/' || Object.keys(d.env).length) $('#advanced').open = true;
     hint.className = 'hint ok';
-    hint.textContent = d.port ? tr('detected', { command: d.command, port: d.port }) : tr('detectedNoPort', { command: d.command });
+    const [one] = d.services;
+    hint.textContent = d.services.length > 1
+      ? tr('detectedMany', { count: d.services.length, list: d.services.map((svc) => `${svc.name} (${svc.command}${svc.port ? ', :' + svc.port : ''})`).join(', ') })
+      : one.port ? tr('detected', { command: one.command, port: one.port }) : tr('detectedNoPort', { command: one.command });
   } else {
     hint.textContent = tr('notDetected');
   }
@@ -556,7 +660,7 @@ form.onsubmit = async (e) => {
   const body = {
     id: editing?.id,
     cwd: F('cwd').value, name: F('name').value, description: F('description').value,
-    command: F('command').value, port: F('port').value, path: F('path').value,
+    services: readServices(), path: F('path').value,
     envText: F('envText').value, autostart: F('autostart').checked,
   };
   $('#save').disabled = true;
@@ -597,15 +701,17 @@ function renderPlan() {
     const li = document.createElement('li');
     const label = document.createElement('label');
     const box = Object.assign(document.createElement('input'), { type: 'checkbox', checked: p.selected });
-    const blocked = !p.command || !p.port || p.clash;
+    const runnable = p.services.every((svc) => svc.port) && p.services.some((svc) => svc.command);
+    const blocked = !runnable || p.clash;
     box.disabled = Boolean(blocked);
     if (blocked) label.className = 'off';
     box.onchange = () => { plan[i].selected = box.checked; scanCount(); };
     const name = Object.assign(document.createElement('span'), { textContent: p.name });
     const what = Object.assign(document.createElement('span'), { className: 'what' });
-    if (p.command) what.append(`${p.command} · ${tr('metaPort', { port: p.port ?? '?' })}`);
-    const why = p.clash ? tr('scanClash', { port: p.port, name: p.clash }) : !p.command ? tr('scanUnknown') : '';
-    if (why) what.append(...(p.command ? [' — '] : []), Object.assign(document.createElement('span'), { className: 'why', textContent: why }));
+    const known = p.services.filter((svc) => svc.command || svc.port);
+    what.append(known.map((svc) => `${svc.name ? svc.name + ': ' : ''}${svc.command || '…'} · ${tr('metaPort', { port: svc.port ?? '?' })}`).join('\n'));
+    const why = p.clash ? tr('scanClash', { port: p.clashPort, name: p.clash }) : !runnable ? tr('scanUnknown') : '';
+    if (why) what.append(...(known.length ? [' — '] : []), Object.assign(document.createElement('span'), { className: 'why', textContent: why }));
     label.append(box, name, what);
     li.append(label);
     return li;
@@ -664,7 +770,7 @@ $('#scanForm').onsubmit = async (e) => {
   // one at a time: each save checks ports against the apps saved before it
   for (const p of picked) {
     const r = await post('/api/apps', {
-      cwd: p.cwd, name: p.name, description: '', command: p.command, port: p.port, path: p.path,
+      cwd: p.cwd, name: p.name, description: '', services: p.services, path: p.path,
       envText: Object.entries(p.env ?? {}).map(([k, v]) => `${k}=${v}`).join('\n'), autostart: false,
     });
     if (!r.ok) failed.push(`${p.name}: ${await errorOf(r)}`);
